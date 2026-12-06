@@ -134,7 +134,8 @@ try {
         'GetRoundState', 'GetRoundPlayers', 'GetDimensionPlayers', 'GetTrackerEventsFiltered',
         'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
         'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
-        'GetElementData', 'GetRecentChat', 'GetCommandOutput'
+        'GetElementData', 'GetRecentChat', 'GetCommandOutput',
+        'GetAgentContext', 'WaitForPlayer', 'WaitForResourceState'
     )
 
     $missing = @($required | Where-Object { $_ -notin $toolNames })
@@ -151,7 +152,10 @@ try {
         @{ Name = 'GetConnectionDiagnostics'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
         @{ Name = 'GetRoundState'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
         @{ Name = 'ValidateResource'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
-        @{ Name = 'RestartResourceSafe'; ReadOnly = $false; Destructive = $true; Idempotent = $false }
+        @{ Name = 'RestartResourceSafe'; ReadOnly = $false; Destructive = $true; Idempotent = $false },
+        @{ Name = 'GetAgentContext'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
+        @{ Name = 'WaitForPlayer'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
+        @{ Name = 'WaitForResourceState'; ReadOnly = $true; Destructive = $false; Idempotent = $true }
     )
     foreach ($expected in $annotationChecks) {
         $tool = $byName[$expected.Name]
@@ -222,6 +226,21 @@ $checks = @(
             $json = $text | ConvertFrom-Json
             return ($null -ne $json.http -and $null -ne $json.configuration)
         } },
+    @{ Name = 'GetAgentContext'; Arguments = @{ includeRound = $false; errorLimit = 2; playerLimit = 2 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return (-not [string]::IsNullOrWhiteSpace($json.summary) -and $null -ne $json.server)
+        } },
+    @{ Name = 'WaitForPlayer'; Arguments = @{ player = '__smoke_test_missing_player__'; timeoutMs = 200 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.matched -eq $false -and $json.timedOut -eq $true)
+        } },
+    @{ Name = 'WaitForResourceState'; Arguments = @{ name = 'debugCompanion'; state = 'running'; timeoutMs = 0 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.matched -eq $true -and $json.state -eq 'running')
+        } },
     @{ Name = 'WaitForLog'; Arguments = @{ pattern = '__smoke_test_unlikely_pattern__'; timeoutMs = 200; mode = 'text' }; Validate = {
             param($text)
             $json = $text | ConvertFrom-Json
@@ -280,7 +299,7 @@ $checks = @(
             $json = $text | ConvertFrom-Json
             return ($null -ne $json.available)
         } },
-    @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()' }; Validate = {
+    @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }; Validate = {
             param($text)
             return (-not [string]::IsNullOrWhiteSpace($text))
         } }
