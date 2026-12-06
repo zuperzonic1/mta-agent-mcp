@@ -1,5 +1,7 @@
 using System.Text;
 using MtaDebugCompanionMcp.Common.Configuration;
+using MtaDebugCompanionMcp.Common.Contracts;
+using MtaDebugCompanionMcp.Common.Models;
 
 namespace MtaDebugCompanionMcp.Common.Services;
 
@@ -9,23 +11,40 @@ namespace MtaDebugCompanionMcp.Common.Services;
 /// </summary>
 public sealed class ServerLogReader(MtaDebugCompanionOptions options)
 {
+    public const int DefaultLines = 100;
+    public const int MaxLines = 2000;
+
     private const int MaxTailBytes = 2 * 1024 * 1024;
 
-    public string ReadTail(int lines)
+    /// <summary>
+    /// Reads one page of the tail window. Without a cursor the newest
+    /// <paramref name="lines"/> entries are returned (legacy behaviour); pass
+    /// <see cref="PageInfo.PrevCursor"/> or a cursor from another page to walk
+    /// backwards/forwards inside the current 2 MiB window.
+    /// </summary>
+    public ServerLogResult ReadPage(
+        int lines,
+        string? cursor = null,
+        CancellationToken cancellationToken = default)
     {
-        lines = Math.Clamp(lines, 1, 2000);
+        cancellationToken.ThrowIfCancellationRequested();
+        lines = Math.Clamp(lines, 1, MaxLines);
 
         var path = options.ServerLogPath;
         if (string.IsNullOrWhiteSpace(path))
         {
-            return "Error: 'serverLogPath' is not configured. Set it to the absolute path of the MTA " +
-                   "server.log file in appsettings.local.json (for example " +
-                   "\"serverLogPath\": \"C:\\\\MTA Server\\\\mods\\\\deathmatch\\\\logs\\\\server.log\").";
+            return ToolResult.Failure<ServerLogResult>(
+                "config_missing",
+                "'serverLogPath' is not configured. Set it to the absolute path of the MTA " +
+                "server.log file in appsettings.local.json (for example " +
+                "\"serverLogPath\": \"C:\\\\MTA Server\\\\mods\\\\deathmatch\\\\logs\\\\server.log\").");
         }
 
         if (!File.Exists(path))
         {
-            return $"Error: server log not found at '{path}'. Check 'serverLogPath' in appsettings.local.json.";
+            return ToolResult.Failure<ServerLogResult>(
+                "log_not_found",
+                $"server log not found at '{path}'. Check 'serverLogPath' in appsettings.local.json.");
         }
 
         try
@@ -41,7 +60,7 @@ public sealed class ServerLogReader(MtaDebugCompanionOptions options)
             var length = stream.Length;
             if (length == 0)
             {
-                return "(server.log is empty)";
+                return EmptyResult(path, lines, windowBytes: 0, windowTruncated: false);
             }
 
             var take = (int)Math.Min(length, MaxTailBytes);
@@ -70,32 +89,77 @@ public sealed class ServerLogReader(MtaDebugCompanionOptions options)
 
             if (count == 0)
             {
-                return "(server.log is empty)";
+                return EmptyResult(path, lines, take, take < length);
             }
 
-            var start = Math.Max(0, count - lines);
-            var builder = new StringBuilder();
-            for (var i = start; i < count; i++)
+            if (!PageInfo.TryResolveOffset(cursor, count, lines, tail: true, out var offset, out var error))
             {
-                if (builder.Length > 0)
-                {
-                    builder.AppendLine();
-                }
-
-                builder.Append(allLines[i]);
+                return ToolResult.Failure<ServerLogResult>(
+                    "invalid_cursor",
+                    error!,
+                    new Dictionary<string, string?> { ["cursor"] = cursor });
             }
 
-            return RedactApiKey(builder.ToString());
+            var page = PageInfo.Create(count, offset, lines);
+            var selected = new string[page.Returned];
+            for (var i = 0; i < selected.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                selected[i] = RedactApiKey(allLines[offset + i]);
+            }
+
+            return new ServerLogResult
+            {
+                Path = path,
+                Lines = selected,
+                Count = selected.Length,
+                TotalLines = count,
+                WindowBytes = take,
+                WindowTruncated = take < length,
+                Page = page
+            };
         }
         catch (IOException ex)
         {
-            return $"Error: could not read server log '{path}': {ex.Message}";
+            return ToolResult.Failure<ServerLogResult>(
+                "log_read_failed",
+                $"could not read server log '{path}': {ex.Message}",
+                new Dictionary<string, string?> { ["path"] = path });
         }
         catch (UnauthorizedAccessException ex)
         {
-            return $"Error: access denied reading server log '{path}': {ex.Message}";
+            return ToolResult.Failure<ServerLogResult>(
+                "log_access_denied",
+                $"access denied reading server log '{path}': {ex.Message}",
+                new Dictionary<string, string?> { ["path"] = path });
         }
     }
+
+    /// <summary>Legacy text-only entry point.</summary>
+    public string ReadTail(int lines)
+    {
+        var result = ReadPage(lines);
+        if (!result.Ok)
+        {
+            return ToolResults.ErrorText(result);
+        }
+
+        return result.Lines is { Count: > 0 }
+            ? string.Join('\n', result.Lines)
+            : "(server.log is empty)";
+    }
+
+    private static ServerLogResult EmptyResult(string path, int lines, long windowBytes, bool windowTruncated) =>
+        new()
+        {
+            Path = path,
+            Lines = [],
+            Count = 0,
+            TotalLines = 0,
+            WindowBytes = windowBytes,
+            WindowTruncated = windowTruncated,
+            Page = PageInfo.Create(0, 0, lines)
+        };
 
     /// <summary>
     /// A generated debugCompanion key can end up in server.log (for example via
