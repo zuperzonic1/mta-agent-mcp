@@ -133,7 +133,7 @@ Exact key names vary by client; the important parts are the URL and the streamab
 
 ## Tool catalog
 
-All tools return text. Structured tools return pretty-printed JSON. Existing tool names (`RunCode`, `GetLogs`, `StartResource`, `RestartResource`, `StopResource`, `Screenshot`) are kept for compatibility.
+All tools return text, except `Screenshot`, which returns a PNG image content block plus a text metadata block. Structured tools return pretty-printed JSON. Existing tool names (`RunCode`, `GetLogs`, `StartResource`, `RestartResource`, `StopResource`, `Screenshot`) are kept for compatibility.
 
 ### Server and logs
 
@@ -142,7 +142,7 @@ All tools return text. Structured tools return pretty-printed JSON. Existing too
 | `GetServerStatus` | none | Server name, uptime, player/max counts, resource state counts, game/HTTP ports. |
 | `GetServerLog` | `lines` (default 100, 1–2000) | Tail of the on-disk `server.log` as plain text. Requires `serverLogPath`. The configured API key is redacted if it appears in the log. |
 | `GetLogs` | `lines` (default 100, 1–100) | Newest entries from MTA's in-memory debug log as a JSON array (`message`, `level`, `file`, `line`, `time`, `color`). |
-| `Screenshot` | none | Capture the `gta_sa`/MTA window to a PNG; returns path, dimensions, and size. |
+| `Screenshot` | `focus` (default `true`), `windowTitle` (default `MTA: San Andreas`), `processName` (default `gta_sa`), `delayMs` (0–2000, default 150) | Capture the game client area to a PNG and return it as an MCP image block plus text (path, dimensions, size, captured window). Restores/focuses the window first by default; use `focus: false` to capture without stealing focus. |
 | `RunCode` | `code` | Run server-side Lua. Return structured data with an IIFE and `toJSON(...)`. Can mutate server state. |
 
 ### Resources
@@ -192,6 +192,12 @@ These tools read the optional `dev_tracker` resource read-only. If it is missing
 { "name": "RunCode", "arguments": {
   "code": "(function() return toJSON({ players = #getElementsByType('player'), fps = getServerFPS and getServerFPS() }) end)()"
 } }
+
+// tools/call — focus the game window, wait 300 ms, then capture
+{ "name": "Screenshot", "arguments": { "focus": true, "delayMs": 300 } }
+
+// tools/call — capture without stealing focus (window must be visible)
+{ "name": "Screenshot", "arguments": { "focus": false } }
 ```
 
 Example `GetServerStatus` result:
@@ -208,11 +214,25 @@ Example `GetServerStatus` result:
 }
 ```
 
-Example `Screenshot` result:
+Example `Screenshot` result (MCP tool result, abbreviated):
 
-```text
-Captured MTA window to C:\Users\me\AppData\Local\Temp\opencode\mta-mcp-shot.png (1920x1080, 1813 KB).
+```jsonc
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Captured MTA window \"MTA: San Andreas\" to C:\\Users\\me\\AppData\\Local\\Temp\\opencode\\mta-mcp-shot.png (1920x1080, 1813 KB, PrintWindow)."
+    },
+    {
+      "type": "image",
+      "mimeType": "image/png",
+      "data": "iVBORw0KGgoAAAANSUhEUg..." // base64 PNG bytes
+    }
+  ]
+}
 ```
+
+The PNG is still written to `%TEMP%\opencode\mta-mcp-shot.png` and the text block reports its path. If capture fails (MTA not running, minimized with `focus: false`, or PrintWindow blocked), the result sets `isError: true` and the text block explains what to do.
 
 ## Security notes
 
@@ -220,12 +240,12 @@ Captured MTA window to C:\Users\me\AppData\Local\Temp\opencode\mta-mcp-shot.png 
 - Treat `apiKey` as a password. It lives only in `appsettings.local.json` (git-ignored) and is sent only to `serverHost`. It is not included in MCP error messages, and `GetServerLog` redacts it if it appears in `server.log`.
 - `RunCode` and the resource start/stop/restart tools can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately.
 - These debug endpoints are developer tools: anyone who can reach port `22005` with the key can execute Lua. Keep both ports on localhost/firewalled interfaces and rotate the key if exposed.
-- Screenshots are written to `%TEMP%\opencode` and may contain whatever is on screen. Treat them as sensitive.
+- Screenshots capture the game client window and are written to `%TEMP%\opencode`; they may contain player names or chat. Treat them as sensitive.
 - `publish/`, `bin/`, `obj/`, `mcp.log`, and `appsettings.local.json` are intentionally excluded from git.
 
 ## Smoke test
 
-`scripts/smoke-test.ps1` starts a fresh stateless session, calls `tools/list`, and exercises every read-only tool (optionally including `Screenshot`). It checks for JSON-RPC errors and tool-level `Error:` responses.
+`scripts/smoke-test.ps1` starts a fresh stateless session, calls `tools/list`, and exercises every read-only tool (optionally including `Screenshot`). It checks for JSON-RPC errors and tool-level `Error:` responses; with `-IncludeScreenshot` it also verifies that the result contains a PNG image content block and matching text metadata.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
@@ -250,7 +270,10 @@ The script exits non-zero if any checked tool fails.
 | Empty `ListPlayers` / tracker data | No players are connected. `dev_tracker` only samples while players are online. |
 | `GetServerLog` says the path is not configured | Set `serverLogPath` to the absolute `server.log` path. The MCP intentionally does not guess server directories. |
 | `dev_tracker` reports `available: false` | The resource is not installed or not running. Start it with `StartResource` or remove it from the path. |
-| Screenshot says no MTA window | Start MTA:SA and make sure the window title matches `gta_sa`/`MTA: San Andreas`; run the MCP in the same desktop session (not a service). |
+| Screenshot says no MTA window | Start MTA:SA and make sure the window title matches `processName`/`windowTitle`; run the MCP in the same desktop session (not a service). Override the defaults if your build differs. |
+| Screenshot says the window is minimized | Use the default `focus: true` (restores the window) or restore the game manually before calling with `focus: false`. |
+| Screenshot warns the image is uniformly dark | The game is still loading, on a fade, or minimized. Focus the window, wait for the main menu, and retry. |
+| Screenshot returns a blank image | `PrintWindow` was blocked by the GPU driver and the window was not in the foreground. Retry with `focus: true`; if it persists, run the MCP in the same interactive desktop session as the game. |
 | MCP not listening on 5277 | Check `mcp.log`. Kill the old process on 5277 before starting a new one. |
 | MTA returns HTTP connection errors | MTA's HTTP server does not accept chunked request bodies; this client sends buffered `StringContent` with `Content-Length` and HTTP/1.1. Keep those settings. |
 

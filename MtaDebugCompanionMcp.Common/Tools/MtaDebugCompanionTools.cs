@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Services;
 
@@ -33,8 +34,44 @@ public class MtaDebugCompanionTools(
     public Task<string> GetLogs(int lines = 100) => debug.GetLogs(lines);
 
     [McpServerTool(Name = nameof(Screenshot), IconSource = MtaLogoUrl)]
-    [Description("Capture the MTA:SA game window (gta_sa / 'MTA: San Andreas') to a PNG and return its path, dimensions and size. Useful for checking the rendered game state.")]
-    public Task<string> Screenshot() => screenshots.CaptureAsync();
+    [Description("""
+        Capture the MTA:SA game client window and return it as a PNG image content block plus a text summary (saved path, dimensions, byte size, captured window).
+        The window is restored and focused by default so the game renders before capture. Arguments: focus (default true), windowTitle (default "MTA: San Andreas"), processName (default "gta_sa"), delayMs (0-2000, default 150).
+        Returns an actionable error when MTA is not running, the window is minimized and focus=false, or the capture is blocked.
+        """)]
+    public async Task<CallToolResult> Screenshot(
+        bool focus = true,
+        string windowTitle = ScreenshotService.DefaultWindowTitle,
+        string processName = ScreenshotService.DefaultProcessName,
+        int delayMs = ScreenshotService.DefaultDelayMs,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await screenshots.CaptureAsync(
+            new ScreenshotRequest
+            {
+                Focus = focus,
+                WindowTitle = windowTitle,
+                ProcessName = processName,
+                DelayMs = delayMs
+            },
+            cancellationToken);
+
+        var content = new List<ContentBlock>
+        {
+            new TextContentBlock { Text = result.Message }
+        };
+
+        if (result.Success && result.PngBytes is { Length: > 0 } png)
+        {
+            content.Add(ImageContentBlock.FromBytes(png, "image/png"));
+        }
+
+        return new CallToolResult
+        {
+            Content = content,
+            IsError = result.Success ? null : true
+        };
+    }
 
     [McpServerTool(Name = nameof(RunCode), IconSource = MtaLogoUrl)]
     [Description("""
