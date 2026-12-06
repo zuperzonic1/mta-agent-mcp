@@ -980,7 +980,10 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
                 local info = {}
                 for _, attribute in ipairs({ "name", "author", "description", "version", "type" }) do
                     local ok, value = pcall(getResourceInfo, resource, attribute)
-                    info[attribute] = (ok and value) or nil
+                    -- MTA returns false for missing optional metadata (for
+                    -- example an author/version that is not in meta.xml).
+                    -- Keep only real string values so ResourceMetadata binds.
+                    info[attribute] = (ok and type(value) == "string") and value or nil
                 end
 
                 local lastStart = nil
@@ -1005,7 +1008,7 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
                     found = true,
                     name = getResourceName(resource),
                     state = state,
-                    info = info,
+                    info = next(info) and info or nil,
                     lastStartTime = lastStart,
                     lastStopTime = lastStop,
                     loadFailureReason = failure

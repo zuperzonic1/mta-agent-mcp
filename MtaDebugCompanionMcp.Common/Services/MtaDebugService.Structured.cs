@@ -170,7 +170,7 @@ public sealed partial class MtaDebugService
     {
         samples = Math.Clamp(samples, 1, MaxTrackerSamples);
         var outcome = await QueryAsync<TrackerHistoryResult>(
-            TrackerHistoryLua(MaxTrackerSamples),
+            TrackerHistoryLua(samples),
             cancellationToken);
         if (outcome.Result is not { } result)
         {
@@ -209,7 +209,7 @@ public sealed partial class MtaDebugService
     {
         count = Math.Clamp(count, 1, MaxTrackerEvents);
         var outcome = await QueryAsync<TrackerEventsResult>(
-            TrackerEventsLua(500, eventType),
+            TrackerEventsLua(count, eventType),
             cancellationToken);
         if (outcome.Result is not { } result)
         {
@@ -508,5 +508,6 @@ public sealed partial class MtaDebugService
     }
 
 }
+
 
 

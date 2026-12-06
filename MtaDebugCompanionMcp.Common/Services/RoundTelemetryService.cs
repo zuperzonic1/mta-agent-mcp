@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace MtaDebugCompanionMcp.Common.Services;
 
@@ -380,7 +380,7 @@ public sealed class RoundTelemetryService(MtaDebugService debug)
         var eventFilter = string.IsNullOrWhiteSpace(eventType) ? "nil" : MtaDebugService.LuaQuote(eventType.Trim());
 
         return $$"""
-            (function(playerFilter, dimensionFilter, sinceFilter, untilFilter, eventFilter, limit)
+            (function(playerFilter, dimensionFilter, sinceFilter, untilValue, eventFilter, limit)
                 local tracker = getResourceFromName("dev_tracker")
                 if not tracker then
                     return toJSON({ available = false, reason = "resource 'dev_tracker' is not installed on this server" })
@@ -457,7 +457,7 @@ public sealed class RoundTelemetryService(MtaDebugService debug)
                 end
 
                 local minimum = normalizeTime(sinceFilter)
-                local maximum = normalizeTime(untilFilter)
+                local maximum = normalizeTime(untilValue)
                 local dimensionFilterNumber = tonumber(dimensionFilter)
                 local eventTypeLower = lower(eventFilter)
 
@@ -504,7 +504,7 @@ public sealed class RoundTelemetryService(MtaDebugService debug)
                         player = playerFilter,
                         dimension = dimensionFilterNumber,
                         since = minimum,
-                        until = maximum,
+                        untilTime = maximum,
                         eventType = eventTypeLower,
                         limit = limit
                     },
@@ -520,3 +520,7 @@ public sealed class RoundTelemetryService(MtaDebugService debug)
             """;
     }
 }
+
+
+
+

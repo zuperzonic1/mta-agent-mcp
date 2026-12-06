@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Read-only smoke test for the MTA Agent MCP server.
@@ -132,7 +132,9 @@ try {
         'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents',
         'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
         'GetRoundState', 'GetRoundPlayers', 'GetDimensionPlayers', 'GetTrackerEventsFiltered',
-        'ValidateResource', 'RestartResourceSafe', 'GetACLInfo'
+        'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
+        'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
+        'GetElementData', 'GetRecentChat', 'GetCommandOutput'
     )
 
     $missing = @($required | Where-Object { $_ -notin $toolNames })
@@ -240,6 +242,24 @@ $checks = @(
             $json = $text | ConvertFrom-Json
             return ($null -ne $json.available)
         } },
+    @{ Name = 'GetMcpHealth'; Arguments = @{}; Validate = {
+            param($text)
+            return (-not [string]::IsNullOrWhiteSpace($text))
+        } },
+    @{ Name = 'GetServerMetrics'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.serverName -and $null -ne $json.entities)
+        } },
+    @{ Name = 'GetAuditLog'; Arguments = @{ lines = 2 }; Validate = {
+            param($text)
+            return (-not [string]::IsNullOrWhiteSpace($text))
+        } },
+    @{ Name = 'GetElementTree'; Arguments = @{ depth = 1; limit = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.found -eq $true -and $null -ne $json.elements)
+        } },
     @{ Name = 'GetRoundState'; Arguments = @{}; Validate = {
             param($text)
             $json = $text | ConvertFrom-Json
@@ -279,7 +299,7 @@ foreach ($check in $checks) {
         $valid = & $check.Validate $text
         if ($valid) {
             $preview = ($text -replace '\s+', ' ')
-            if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + '…' }
+            if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + 'â€¦' }
             Write-Result $true $check.Name $preview
         }
         else {
@@ -353,3 +373,5 @@ Write-Host ("Result: {0} passed, {1} failed" -f $script:Passes, $script:Failures
 if ($script:Failures -gt 0) {
     exit 1
 }
+
+

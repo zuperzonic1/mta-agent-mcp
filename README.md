@@ -488,6 +488,35 @@ The PNG is still written to `%TEMP%\opencode\mta-mcp-shot.png` and the text bloc
 - Screenshots capture the game client window and are written to `%TEMP%\opencode`; they may contain player names or chat. Treat them as sensitive.
 - `publish/`, `bin/`, `obj/`, `mcp.log`, and `appsettings.local.json` are intentionally excluded from git.
 
+
+### Security, scopes, and audit
+
+The MCP applies a tool-security filter before every call. Configuration is read from `appsettings.json`, then `appsettings.local.json`, then `MTA_MCP_*` environment variables.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `readOnly` | `false` | Hide/reject every mutating tool; inspection tools remain. |
+| `requireConfirmation` | `true` | Require `confirm: true` (or `confirmToken: "confirm"`) for `RunCode`, `RestartResource`, `StopResource`, and other destructive tools. |
+| `toolPermissions` | empty | Per-tool scopes, e.g. `RunCode=disabled;Screenshot=disabled`. Can only restrict, never elevate. |
+| `auditLogPath` | `logs/mcp-audit.jsonl` | Append-only JSONL audit log (relative to the executable). |
+| `auditLogDisabled` | `false` | Disable audit logging. |
+| `auditMaxArgumentLength` | `500` | Maximum redacted argument/detail length per audit record. |
+
+Scopes:
+
+| Scope | Tools |
+| --- | --- |
+| `read` | status, logs, players, tracker, diagnostics, screenshots, element inspection, chat/command output, `GetMcpHealth`, `GetServerMetrics` |
+| `write` | `StartResource` |
+| `admin` | `RunCode`, `RestartResource`, `StopResource`, `GetAuditLog` |
+| `disabled` | not listed and rejected |
+
+Read-only mode (`"readOnly": true` or `MTA_MCP_readOnly=true`) forces all write/admin tools to `disabled`, even if `toolPermissions` tries to grant them. `GetMcpHealth` reports the effective permission matrix and configuration warnings.
+
+Every call is written to the audit log with timestamp, tool, scope, outcome, duration, redacted/truncated arguments, caller/session/remote address when available, and a short redacted detail. The configured API key, `apiKey`, token, secret, password, authorization and `Bearer ...` values are redacted from tool output, errors, and audit details.
+
+`GetMcpHealth`, `GetServerMetrics`, `GetAuditLog`, `GetElementTree`, `GetNearbyElements`, `GetElementData`, `GetRecentChat`, and `GetCommandOutput` are the operations/inspection additions. `GetAuditLog` is read-only but admin-scoped because it exposes local history. See `README` security section and `--doctor`/`--self-test` for local diagnostics.
+
 ## Smoke test
 
 `scripts/smoke-test.ps1` starts a fresh stateless session, calls `tools/list`, and exercises every read-only tool (optionally including `Screenshot`). It checks for JSON-RPC errors and tool-level `Error:` responses; with `-IncludeScreenshot` it also verifies that the result contains a PNG image content block and matching text metadata.
@@ -560,3 +589,4 @@ start-mcp.cmd / .vbs             local start scripts
 ## License
 
 See the upstream MTA MCP repository for licensing of the original code. This fork adds the Debug Companion tooling described above.
+
