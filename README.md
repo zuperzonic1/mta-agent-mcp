@@ -123,6 +123,12 @@ dotnet publish .\MtaDebugCompanionMcp.Http\MtaDebugCompanionMcp.Http.csproj `
 
 `publish\appsettings.local.json` is copied into the publish output. Keep the output directory out of version control.
 
+Run the test suite (no MTA server required; the debug service is exercised through a fake HTTP handler):
+
+```powershell
+dotnet test .\MtaDebugCompanionMcp.Tests\MtaDebugCompanionMcp.Tests.csproj -c Release
+```
+
 ### Start / restart the MCP server
 
 `start-mcp.cmd` derives all paths from its own location, sets `ASPNETCORE_URLS=http://localhost:5277`, and appends output to `mcp.log`. `start-mcp-hidden.vbs` launches it without a console window.
@@ -172,35 +178,87 @@ Exact key names vary by client; the important parts are the URL and the streamab
 
 ## Tool catalog
 
-All tools return text, except `Screenshot`, which returns a PNG image content block plus a text metadata block. Structured tools return pretty-printed JSON. Existing tool names (`RunCode`, `GetLogs`, `StartResource`, `RestartResource`, `StopResource`, `Screenshot`) are kept for compatibility. The four client tools are additive and do not change the server-side tools.
+Every non-`Screenshot` tool returns both MCP `structuredContent` (typed, camelCase JSON with an output schema) and the legacy human-readable `text` content. `Screenshot` returns a PNG image content block plus a text metadata block. Existing tool names and text shapes are unchanged, so older clients and `scripts/smoke-test.ps1` keep working. The four client tools are additive and do not change the server-side tools.
+
+Every structured result shares a stable envelope:
+
+```json
+{
+  "ok": true,
+  "errorCode": null,
+  "message": null,
+  "details": null,
+  "generatedAtUtc": "2026-12-06T12:34:56.789+00:00",
+  "count": 2,
+  "totalCount": 2,
+  "entries": []
+}
+```
+
+- `ok` is `false` on failures and the tool call also sets `isError: true`.
+- `errorCode` is stable and machine-readable (`invalid_argument`, `invalid_cursor`, `server_error`, `invalid_response`, `config_missing`, `log_not_found`, `log_read_failed`, `log_access_denied`, `resource_not_found`, `resource_<action>_failed`).
+- `message` explains the failure; `details` carries small key/value context such as the offending `cursor`, `argument`, or `path`.
+- `generatedAtUtc` is when the MCP assembled the result.
+- Payload fields follow. Nullable fields are emitted explicitly (`null`), never omitted, so schemas are stable.
+
+The text fallback keeps the pre-structured shape: pretty-printed payload JSON without the envelope fields. `GetLogs` still returns a bare JSON array, `GetServerLog` still returns newline-separated lines, `RunCode` returns the cleaned Lua output, and resource actions return the original sentence.
+
+### Pagination
+
+Tools that return collections accept an opaque `cursor` plus a page size:
+
+| Tool | Page size | Default page | Cursors |
+| --- | --- | --- | --- |
+| `GetServerLog` | `lines` (default 100, 1–2000) | newest lines | `page.prevCursor` / `page.nextCursor` |
+| `GetLogs` | `lines` (default 100, 1–100) | newest entries | `page.prevCursor` / `page.nextCursor` |
+| `ListResources` | `limit` (default 500, 1–500) | oldest/first | `page.nextCursor` / `page.prevCursor` |
+| `ListPlayers` | `limit` (default 100, 1–500) | first | `page.nextCursor` / `page.prevCursor` |
+| `GetTrackerHistory` | `samples` (default 20, 1–900) | newest samples | `page.prevCursor` / `page.nextCursor` |
+| `GetTrackerEvents` | `count` (default 50, 1–500) | newest events | `page.prevCursor` / `page.nextCursor` |
+
+Paged results always include:
+
+```json
+"page": {
+  "offset": 20,
+  "limit": 20,
+  "returned": 20,
+  "total": 57,
+  "hasMore": true,
+  "nextCursor": "djE6NDA",
+  "prevCursor": "djE6MA"
+}
+```
+
+Cursors are opaque base64url values; do not parse them. They encode an offset (`v1:<n>`) and are best-effort: the underlying live collection can change between calls. Out-of-range offsets are clamped, and malformed cursors produce `ok: false` with `errorCode: "invalid_cursor"`. Omit `cursor` to get the documented default page.
 
 ### Server and logs
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
 | `GetServerStatus` | none | Server name, uptime, player/max counts, resource state counts, game/HTTP ports. |
-| `GetServerLog` | `lines` (default 100, 1–2000) | Tail of the on-disk `server.log` as plain text. Requires `serverLogPath`. The configured API key is redacted if it appears in the log. |
-| `GetLogs` | `lines` (default 100, 1–100) | Newest entries from MTA's in-memory debug log as a JSON array (`message`, `level`, `file`, `line`, `time`, `color`). |
+| `GetServerLog` | `lines` (default 100, 1–2000), `cursor` | Tail of the on-disk `server.log`. Requires `serverLogPath`. The configured API key is redacted if it appears in the log. Text fallback is plain newline-separated lines. |
+| `GetLogs` | `lines` (default 100, 1–100), `cursor` | MTA's in-memory debug log (`message`, `level`, `file`, `line`, `time`, `color`). Text fallback is a bare JSON array. |
 | `Screenshot` | `focus` (default `true`), `windowTitle` (default `MTA: San Andreas`), `processName` (default `gta_sa`), `delayMs` (0–2000, default 150) | Capture the game client area to a PNG and return it as an MCP image block plus text (path, dimensions, size, captured window). Restores/focuses the window first by default; use `focus: false` to capture without stealing focus. |
-| `RunCode` | `code` | Run server-side Lua. Return structured data with an IIFE and `toJSON(...)`. Can mutate server state. |
+| `RunCode` | `code`, optional `progress`, `cancellationToken` | Run server-side Lua. Return structured data with an IIFE and `toJSON(...)`. Can mutate server state. Supports progress notifications and cancellation. |
 
 ### Resources
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
-| `ListResources` | `state` (optional: `running`, `loaded`, `stopped`, `failed`) | Installed resources with state, type, author, version, description. |
+| `ListResources` | `state` (optional: `running`, `loaded`, `stopped`, `failed`), `limit`, `cursor` | Installed resources with state, type, author, version, description. |
 | `GetResourceInfo` | `name` | One resource: state, metadata, last start/stop time, load failure reason. |
-| `StartResource` | `name` | Start a resource. No-op when already running. |
-| `RestartResource` | `name` | Restart a resource (for example after editing scripts). |
-| `StopResource` | `name` | Stop a running resource. |
+| `StartResource` | `name`, optional `progress`, `cancellationToken` | Start a resource. No-op when already running. |
+| `RestartResource` | `name`, optional `progress`, `cancellationToken` | Restart a resource (for example after editing scripts). |
+| `StopResource` | `name`, optional `progress`, `cancellationToken` | Stop a running resource. |
 
-Resource operations pre-check the resource and report `before -> after` state instead of throwing on missing resources.
+Resource operations pre-check the resource and report `beforeState -> afterState` instead of throwing on missing resources.
 
 ### Players
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
-| `ListPlayers` | none | Online players: account, guest flag, ping, health, armour, team, vehicle, position, speed. |
+| `ListPlayers` | `limit` (default 100, 1–500), `cursor` | Online players: account, guest flag, ping, health, armour, team, vehicle, position, speed. |
 | `GetPlayerInfo` | `player` | Exact name, account name, or name fragment. Includes stats, position/rotation/velocity, weapon/ammo, animation, vehicle details, and recent `dev_tracker` client telemetry when available. |
 
 Both work with zero players online; `GetPlayerInfo` returns `found: false` plus the online list for unknown names.
@@ -238,13 +296,26 @@ A client call needs the updated resource and a connected, loaded client:
 
 ### Telemetry (`dev_tracker` resource)
 
-These tools read the optional `dev_tracker` resource read-only. If it is missing or stopped they return `available: false` with a reason.
+These tools read the optional `dev_tracker` resource read-only. If it is missing or stopped they return `available: false` with a reason and no `page` metadata.
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
 | `GetTrackerSnapshot` | none | Live per-player samples plus the last 100 events. |
-| `GetTrackerHistory` | `samples` (default 20, 1–900) | Recent 2-second samples, newest last. |
-| `GetTrackerEvents` | `count` (default 50, 1–500), `eventType` (optional) | Tracked gameplay events: join/quit, chat, command, damage, wasted, spawn, vehicle enter/exit, weapon switch, pickups, markers, colshapes, clicks, login/logout, element data. |
+| `GetTrackerHistory` | `samples` (default 20, 1–900), `cursor` | Recent 2-second samples, newest last. |
+| `GetTrackerEvents` | `count` (default 50, 1–500), `eventType` (optional), `cursor` | Tracked gameplay events: join/quit, chat, command, damage, wasted, spawn, vehicle enter/exit, weapon switch, pickups, markers, colshapes, clicks, login/logout, element data. Dynamic event fields are preserved verbatim. |
+
+### MCP annotations
+
+Structured tools advertise standard MCP tool annotations so clients can decide when to ask for confirmation:
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+| --- | --- | --- | --- | --- |
+| `GetServerStatus`, `GetServerLog`, `GetLogs`, `ListResources`, `GetResourceInfo`, `ListPlayers`, `GetPlayerInfo`, `GetTrackerSnapshot`, `GetTrackerHistory`, `GetTrackerEvents` | `true` | `false` | `true` | `false` |
+| `RunCode` | `false` | `true` | `false` | `true` |
+| `StartResource` | `false` | `false` | `true` | `false` |
+| `RestartResource`, `StopResource` | `false` | `true` | `true` | `false` |
+
+All tools (except `Screenshot`) accept a `cancellationToken`. `RunCode`, `StartResource`, `RestartResource`, and `StopResource` additionally accept an MCP progress reporter and emit start/finish progress values when the client supplies a progress token.
 
 ### Examples
 
@@ -252,8 +323,14 @@ These tools read the optional `dev_tracker` resource read-only. If it is missing
 // tools/call
 { "name": "GetServerStatus", "arguments": {} }
 
-// tools/call
-{ "name": "ListResources", "arguments": { "state": "failed" } }
+// tools/call — first page of failed resources
+{ "name": "ListResources", "arguments": { "state": "failed", "limit": 50 } }
+
+// tools/call — next page using an opaque cursor
+{ "name": "ListResources", "arguments": { "state": "failed", "limit": 50, "cursor": "djE6NTA" } }
+
+// tools/call — newest 20 tracker samples
+{ "name": "GetTrackerHistory", "arguments": { "samples": 20 } }
 
 // tools/call
 { "name": "GetPlayerInfo", "arguments": { "player": "SuperSonic" } }
@@ -270,7 +347,26 @@ These tools read the optional `dev_tracker` resource read-only. If it is missing
 { "name": "Screenshot", "arguments": { "focus": false } }
 ```
 
-Example `GetServerStatus` result:
+Example `GetServerStatus` `structuredContent`:
+
+```json
+{
+  "ok": true,
+  "errorCode": null,
+  "message": null,
+  "details": null,
+  "generatedAtUtc": "2026-12-06T12:34:56.789+00:00",
+  "serverName": "JFM Dev Server",
+  "uptimeSeconds": 637,
+  "players": 0,
+  "maxPlayers": 32,
+  "resources": { "total": 206, "running": 32, "loaded": 174, "stopped": 0, "failed": 0 },
+  "ports": { "game": 22003, "http": 22005 },
+  "now": 1796533566
+}
+```
+
+Its text content remains the legacy payload, starting with `serverName` and without the envelope:
 
 ```json
 {
@@ -284,7 +380,25 @@ Example `GetServerStatus` result:
 }
 ```
 
-Example `Screenshot` result (MCP tool result, abbreviated):
+Example failure:
+
+```json
+{
+  "ok": false,
+  "errorCode": "invalid_cursor",
+  "message": "Invalid pagination cursor 'nope'.",
+  "details": { "cursor": "nope" },
+  "generatedAtUtc": "2026-12-06T12:35:01.123+00:00",
+  "count": null,
+  "totalCount": null,
+  "resources": null,
+  "page": null
+}
+```
+
+(The payload fields after `generatedAtUtc` depend on the tool; a failed cursor always leaves them `null`.)
+
+Example `Screenshot` result:
 
 ```jsonc
 {
@@ -366,7 +480,10 @@ Without `-Player` no client is touched. The unknown-player checks still exercise
 
 ```
 MtaDebugCompanionMcp.Common/     transport, services, MCP tools
+  Contracts/                     result envelope, pagination cursors, serialization helpers
+  Models/                        typed structuredContent DTOs (server, resources, players, tracker)
 MtaDebugCompanionMcp.Http/       streamable-HTTP host (port 5277)
+MtaDebugCompanionMcp.Tests/      xUnit tests for schemas, DTOs, pagination and log reads
 MtaWikiMcp.*/                    separate MTA Wiki MCP projects in the same solution
 Resources/debugCompanion/        Lua resource exposing the HTTP exports and the client RPC bridge
 scripts/smoke-test.ps1           read-only integration smoke test

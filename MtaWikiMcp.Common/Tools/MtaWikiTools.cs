@@ -17,7 +17,7 @@ public class MtaWikiTools(WikiClient wikiScraper, GameDataProvider gameData)
 {
     private const string MtaLogoUrl = "https://wiki.multitheftauto.com/images/thumb/5/58/Mtalogo.png/100px-Mtalogo.png";
 
-    [McpServerTool(Name = nameof(GetFunctionList), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetFunctionList), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns a list of all available MTA scripting functions for the specified side (Server, Client, or Shared), grouped by category")]
     public Task<string> GetFunctionList(ScriptSide side) => side switch
     {
@@ -27,13 +27,13 @@ public class MtaWikiTools(WikiClient wikiScraper, GameDataProvider gameData)
         _ => Task.FromResult("Invalid side.")
     };
 
-    [McpServerTool(Name = nameof(GetFunctionInformation), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetFunctionInformation), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns the description, syntax, parameters and example for a specific MTA Wiki function")]
     public Task<string> GetFunctionInformation(string functionName) =>
         wikiScraper.GetFunctionInformationAsync(functionName);
 
 
-    [McpServerTool(Name = nameof(GetEventList), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetEventList), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns a list of all available MTA scripting events for the specified side (Server or Client), grouped by category")]
     public Task<string> GetEventList(ScriptSide side) => side switch
     {
@@ -43,29 +43,29 @@ public class MtaWikiTools(WikiClient wikiScraper, GameDataProvider gameData)
         _ => Task.FromResult("Invalid side.")
     };
 
-    [McpServerTool(Name = nameof(GetEventParameters), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetEventParameters), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns the parameters and event source for a specific MTA Wiki event")]
     public Task<string> GetEventParameters(string eventName) =>
         wikiScraper.GetEventParametersAsync(eventName);
 
 
-    [McpServerTool(Name = nameof(GetPedModels), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetPedModels), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns a list of all valid GTA:SA ped model IDs and their names")]
     public Task<string> GetPedModels() =>
         Task.FromResult(gameData.GetPedModelList());
 
-    [McpServerTool(Name = nameof(GetVehicleModels), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetVehicleModels), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns a list of all valid GTA:SA vehicle model IDs and their names")]
     public Task<string> GetVehicleModels() =>
         Task.FromResult(gameData.GetVehicleModelList());
 
 
-    [McpServerTool(Name = nameof(SearchWiki), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(SearchWiki), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Searches the MTA Wiki for pages matching the given query. Returns a list of matching page names (usable with GetFunctionInformation and GetPageSource) and their short descriptions")]
     public Task<string> SearchWiki(string query) =>
         wikiScraper.SearchWikiAsync(query);
 
-    [McpServerTool(Name = nameof(GetPageSource), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetPageSource), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns the raw HTML source of a MTA Wiki page, useful as a fallback for detailed parsing when other tools do not return the expected result")]
     public Task<string> GetPageSource(string functionName) =>
         wikiScraper.GetRawPageAsync(functionName);
