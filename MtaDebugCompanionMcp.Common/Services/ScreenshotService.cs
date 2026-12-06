@@ -1,9 +1,38 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace MtaDebugCompanionMcp.Common.Services;
+
+/// <summary>Options for capturing the MTA:SA game window.</summary>
+public sealed record ScreenshotRequest
+{
+    /// <summary>Restore and foreground the window before capturing. Defaults to <c>true</c>.</summary>
+    public bool Focus { get; init; } = true;
+
+    /// <summary>Window title to match when the process lookup fails.</summary>
+    public string WindowTitle { get; init; } = ScreenshotService.DefaultWindowTitle;
+
+    /// <summary>Process name (without <c>.exe</c>) that owns the game window.</summary>
+    public string ProcessName { get; init; } = ScreenshotService.DefaultProcessName;
+
+    /// <summary>Milliseconds to wait after focusing before capture. Clamped to 0-2000.</summary>
+    public int DelayMs { get; init; } = ScreenshotService.DefaultDelayMs;
+}
+
+/// <summary>Outcome of a screenshot capture attempt.</summary>
+public sealed record ScreenshotResult(
+    bool Success,
+    string Message,
+    string? Path = null,
+    int Width = 0,
+    int Height = 0,
+    long ByteCount = 0,
+    string? CapturedWindow = null,
+    string? CaptureMode = null,
+    byte[]? PngBytes = null);
 
 /// <summary>
 /// Captures the MTA:SA game window with an embedded PowerShell + PrintWindow
@@ -11,21 +40,35 @@ namespace MtaDebugCompanionMcp.Common.Services;
 /// </summary>
 public sealed class ScreenshotService(ILogger<ScreenshotService> logger)
 {
+    public const string DefaultWindowTitle = "MTA: San Andreas";
+    public const string DefaultProcessName = "gta_sa";
+    public const int DefaultDelayMs = 150;
+    public const int MinDelayMs = 0;
+    public const int MaxDelayMs = 2000;
+
     private static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(30);
     private static readonly string OutputDirectory = Path.Combine(Path.GetTempPath(), "opencode");
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public async Task<string> CaptureAsync(CancellationToken cancellationToken = default)
+    public async Task<ScreenshotResult> CaptureAsync(
+        ScreenshotRequest? request = null,
+        CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return "Screenshot failed: window capture is only supported on Windows.";
+            return Failure("Screenshot failed: window capture is only supported on Windows.");
         }
+
+        request ??= new ScreenshotRequest();
+        var focus = request.Focus;
+        var processName = Normalize(request.ProcessName, DefaultProcessName);
+        var windowTitle = Normalize(request.WindowTitle, DefaultWindowTitle);
+        var delayMs = Math.Clamp(request.DelayMs, MinDelayMs, MaxDelayMs);
 
         if (!await _gate.WaitAsync(TimeSpan.FromSeconds(35), cancellationToken))
         {
-            return "Screenshot failed: another capture is already in progress.";
+            return Failure("Screenshot failed: another capture is already in progress.");
         }
 
         try
@@ -61,6 +104,14 @@ public sealed class ScreenshotService(ILogger<ScreenshotService> logger)
             startInfo.ArgumentList.Add(scriptPath);
             startInfo.ArgumentList.Add("-Out");
             startInfo.ArgumentList.Add(outputPath);
+            startInfo.ArgumentList.Add("-ProcessName");
+            startInfo.ArgumentList.Add(processName);
+            startInfo.ArgumentList.Add("-WindowTitle");
+            startInfo.ArgumentList.Add(windowTitle);
+            startInfo.ArgumentList.Add("-Focus");
+            startInfo.ArgumentList.Add(focus ? "true" : "false");
+            startInfo.ArgumentList.Add("-DelayMs");
+            startInfo.ArgumentList.Add(delayMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             using var process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("Could not start powershell.exe.");
@@ -78,9 +129,10 @@ public sealed class ScreenshotService(ILogger<ScreenshotService> logger)
             catch (OperationCanceledException)
             {
                 TryKill(process);
-                return cancellationToken.IsCancellationRequested
+                return Failure(cancellationToken.IsCancellationRequested
                     ? "Screenshot cancelled."
-                    : $"Screenshot failed: capture timed out after {CaptureTimeout.TotalSeconds:0} seconds.";
+                    : $"Screenshot failed: capture timed out after {CaptureTimeout.TotalSeconds:0} seconds. "
+                      + "MTA may be busy; retry, or lower delayMs.");
             }
 
             var stdout = (await stdoutTask).Trim();
@@ -90,38 +142,74 @@ public sealed class ScreenshotService(ILogger<ScreenshotService> logger)
             {
                 var detail = stderr.Length > 0 ? stderr : stdout;
                 logger.LogWarning("Screenshot capture failed with exit code {ExitCode}: {Detail}", process.ExitCode, detail);
-                return $"Screenshot failed (exit code {process.ExitCode}): {detail}";
+                return Failure($"Screenshot failed: {detail}");
             }
 
             if (!File.Exists(outputPath))
             {
-                return $"Screenshot failed: capture script did not create '{outputPath}'. {stderr} {stdout}".Trim();
+                return Failure($"Screenshot failed: capture script did not create '{outputPath}'. {stderr} {stdout}".Trim());
             }
 
             var info = ReadPngInfo(outputPath);
             if (info is null)
             {
-                return $"Screenshot failed: '{outputPath}' is not a valid PNG.";
+                return Failure($"Screenshot failed: '{outputPath}' is not a valid PNG. "
+                    + "The capture may have been interrupted; retry the tool.");
             }
 
             var fileSize = new FileInfo(outputPath).Length;
             if (fileSize < 100)
             {
-                return $"Screenshot failed: '{outputPath}' is too small to be a screenshot ({fileSize} bytes).";
+                return Failure($"Screenshot failed: '{outputPath}' is too small to be a screenshot ({fileSize} bytes).");
             }
 
-            return $"Captured MTA window to {outputPath} ({info.Value.Width}x{info.Value.Height}, {fileSize / 1024} KB).";
+            var metadata = ParseMetadata(stdout);
+            var bytes = await File.ReadAllBytesAsync(outputPath, cancellationToken);
+
+            var capturedWindow = metadata?.WindowTitle is { Length: > 0 } title ? title : windowTitle;
+            var captureMode = metadata?.Mode ?? "printwindow";
+            var sizeKb = Math.Max(1, (long)Math.Round(fileSize / 1024.0));
+            var message =
+                $"Captured MTA window \"{capturedWindow}\" to {outputPath} "
+                + $"({info.Value.Width}x{info.Value.Height}, {sizeKb} KB, {DescribeMode(captureMode)}).";
+
+            if (!string.IsNullOrWhiteSpace(metadata?.Warning))
+            {
+                message += $" Warning: {metadata.Warning}";
+            }
+
+            return new ScreenshotResult(
+                Success: true,
+                Message: message,
+                Path: outputPath,
+                Width: info.Value.Width,
+                Height: info.Value.Height,
+                ByteCount: fileSize,
+                CapturedWindow: capturedWindow,
+                CaptureMode: captureMode,
+                PngBytes: bytes);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Screenshot capture failed");
-            return $"Screenshot failed: {ex.Message}";
+            return Failure($"Screenshot failed: {ex.Message}");
         }
         finally
         {
             _gate.Release();
         }
     }
+
+    private static string Normalize(string? value, string fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+
+    private static string DescribeMode(string mode) => mode switch
+    {
+        "screen" => "PrintWindow was blank, used a foreground screen copy",
+        _ => "PrintWindow"
+    };
+
+    private static ScreenshotResult Failure(string message) => new(false, message);
 
     private static void TryKill(Process process)
     {
@@ -155,6 +243,47 @@ public sealed class ScreenshotService(ILogger<ScreenshotService> logger)
 
         return scriptPath;
     }
+
+    private static CaptureMetadata? ParseMetadata(string stdout)
+    {
+        if (string.IsNullOrWhiteSpace(stdout))
+        {
+            return null;
+        }
+
+        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var line = lines[i];
+            if (!line.StartsWith('{'))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var document = JsonDocument.Parse(line);
+                var root = document.RootElement;
+                return new CaptureMetadata(
+                    GetString(root, "windowTitle"),
+                    GetString(root, "mode"),
+                    GetString(root, "warning"));
+            }
+            catch (JsonException)
+            {
+                // Not our metadata line; keep scanning upward.
+            }
+        }
+
+        return null;
+    }
+
+    private static string? GetString(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private sealed record CaptureMetadata(string? WindowTitle, string? Mode, string? Warning);
 
     private static (int Width, int Height)? ReadPngInfo(string path)
     {

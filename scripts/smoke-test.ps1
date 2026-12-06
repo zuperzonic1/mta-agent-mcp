@@ -223,10 +223,46 @@ foreach ($check in $checks) {
 
 if ($IncludeScreenshot) {
     try {
-        $text = Invoke-ReadOnlyTool -Name 'Screenshot'
-        $match = [regex]::Match($text, '(?<path>[A-Za-z]:\\.+?\.png)')
+        $response = Invoke-Mcp -Method 'tools/call' -Params @{
+            name      = 'Screenshot'
+            arguments = @{}
+        }
+
+        if ($response.result.isError) {
+            $text = (@($response.result.content) | ForEach-Object { $_.text }) -join "`n"
+            throw "tool returned isError: $text"
+        }
+
+        $textBlock = @($response.result.content | Where-Object { $_.type -eq 'text' }) | Select-Object -First 1
+        $imageBlock = @($response.result.content | Where-Object { $_.type -eq 'image' }) | Select-Object -First 1
+
+        if ([string]::IsNullOrWhiteSpace($textBlock.text)) {
+            throw 'Screenshot returned no text metadata block'
+        }
+
+        if (-not $imageBlock) {
+            throw 'Screenshot returned no image content block'
+        }
+
+        if ($imageBlock.mimeType -ne 'image/png') {
+            throw "unexpected image MIME type: $($imageBlock.mimeType)"
+        }
+
+        $pngBytes = [Convert]::FromBase64String($imageBlock.data)
+        if ($pngBytes.Length -lt 100) {
+            throw "PNG is unexpectedly small: $($pngBytes.Length) bytes"
+        }
+
+        $signature = [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        for ($i = 0; $i -lt $signature.Length; $i++) {
+            if ($pngBytes[$i] -ne $signature[$i]) {
+                throw 'image block is not a PNG (bad signature)'
+            }
+        }
+
+        $match = [regex]::Match($textBlock.text, '(?<path>[A-Za-z]:\\.+?\.png)')
         if (-not $match.Success) {
-            throw "could not find PNG path in: $text"
+            throw "could not find PNG path in: $($textBlock.text)"
         }
 
         $path = $match.Groups['path'].Value
@@ -235,11 +271,7 @@ if ($IncludeScreenshot) {
         }
 
         $size = (Get-Item -LiteralPath $path).Length
-        if ($size -lt 100) {
-            throw "PNG is unexpectedly small: $size bytes"
-        }
-
-        Write-Result $true 'Screenshot' "$path ($size bytes)"
+        Write-Result $true 'Screenshot' "$path ($size bytes, image block $($pngBytes.Length) bytes)"
     }
     catch {
         Write-Result $false 'Screenshot' $_.Exception.Message
