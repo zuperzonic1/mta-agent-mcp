@@ -428,3 +428,4 @@ FodyWeavers.xsd
 *.msp
 
 appsettings.local.json
+*.jsonl

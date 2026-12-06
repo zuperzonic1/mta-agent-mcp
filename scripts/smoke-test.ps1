@@ -5,11 +5,15 @@
 
 .DESCRIPTION
     Performs an MCP initialize/tools/list handshake, verifies the expected tool
-    names, then calls every read-only tool. It never starts, stops or restarts a
-    resource and never sends mutating Lua.
+    names and annotations, then calls read-only tools. RunCode is only called with
+    a harmless expression and confirm=true, and is skipped in -ReadOnlyMode. It
+    never starts, stops or restarts a resource and never sends mutating Lua.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1 -ReadOnlyMode
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1 -IncludeScreenshot
@@ -18,7 +22,8 @@
 param(
     [string]$McpUrl = 'http://localhost:5277/',
     [switch]$IncludeScreenshot,
-    [switch]$SkipServerLog
+    [switch]$SkipServerLog,
+    [switch]$ReadOnlyMode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,13 +128,19 @@ try {
     $list = Invoke-Mcp -Method 'tools/list'
     $toolNames = @($list.result.tools | ForEach-Object { $_.name })
 
-    $required = @(
-        'RunCode', 'GetLogs', 'Screenshot',
-        'StartResource', 'RestartResource', 'StopResource',
-        'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
+    $readOnlyTools = @(
+        'GetServerStatus', 'GetServerLog', 'GetLogs', 'Screenshot',
+        'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
-        'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents'
+        'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents',
+        'GetMcpHealth', 'GetServerMetrics',
+        'GetElementTree', 'GetNearbyElements', 'GetElementData',
+        'GetRecentChat', 'GetCommandOutput'
     )
+    $writeAdminTools = @(
+        'StartResource', 'RestartResource', 'StopResource', 'RunCode', 'GetAuditLog'
+    )
+    $required = if ($ReadOnlyMode) { $readOnlyTools } else { $readOnlyTools + $writeAdminTools }
 
     $missing = @($required | Where-Object { $_ -notin $toolNames })
     if ($missing.Count -eq 0) {
@@ -137,6 +148,34 @@ try {
     }
     else {
         Write-Result $false 'tools/list' "missing: $($missing -join ', ')"
+    }
+
+    if ($ReadOnlyMode) {
+        $visibleMutating = @($writeAdminTools | Where-Object { $_ -in $toolNames })
+        if ($visibleMutating.Count -eq 0) {
+            Write-Result $true 'tools/list read-only filtering' "$($writeAdminTools.Count) mutating tools hidden"
+        }
+        else {
+            Write-Result $false 'tools/list read-only filtering' "visible: $($visibleMutating -join ', ')"
+        }
+    }
+
+    $annotationProblems = @()
+    foreach ($name in @('RunCode', 'RestartResource', 'StopResource')) {
+        $tool = $list.result.tools | Where-Object { $_.name -eq $name } | Select-Object -First 1
+        if ($null -ne $tool -and $tool.annotations.destructiveHint -ne $true) {
+            $annotationProblems += "$name is not destructive"
+        }
+    }
+    $statusTool = $list.result.tools | Where-Object { $_.name -eq 'GetServerStatus' } | Select-Object -First 1
+    if ($null -ne $statusTool -and $statusTool.annotations.readOnlyHint -ne $true) {
+        $annotationProblems += 'GetServerStatus is not read-only'
+    }
+    if ($annotationProblems.Count -eq 0) {
+        Write-Result $true 'tool annotations' 'destructive/read-only hints present'
+    }
+    else {
+        Write-Result $false 'tool annotations' ($annotationProblems -join '; ')
     }
 }
 catch {
@@ -190,11 +229,53 @@ $checks = @(
             $parsed = $text | ConvertFrom-Json
             return ($parsed -is [array])
         } },
-    @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()' }; Validate = {
+    @{ Name = 'GetMcpHealth'; Arguments = @{ checkMta = $true }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return [bool]$json.status
+        } },
+    @{ Name = 'GetServerMetrics'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.uptimeSeconds -and $null -ne $json.players)
+        } },
+    @{ Name = 'GetElementTree'; Arguments = @{ depth = 1; limit = 3 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.elements -and $null -ne $json.scanned)
+        } },
+    @{ Name = 'GetNearbyElements'; Arguments = @{ x = 0; y = 0; z = 0; radius = 1; limit = 3 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return $null -ne $json.count
+        } },
+    @{ Name = 'GetElementData'; Arguments = @{ element = 'root'; limit = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return $null -ne $json.data
+        } },
+    @{ Name = 'GetRecentChat'; Arguments = @{ count = 3 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return $null -ne $json.available
+        } },
+    @{ Name = 'GetCommandOutput'; Arguments = @{ lines = 3 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return $null -ne $json.lines
+        } }
+)
+
+if (-not $ReadOnlyMode) {
+    $checks += @{ Name = 'GetAuditLog'; Arguments = @{ lines = 3 }; Validate = {
             param($text)
             return (-not [string]::IsNullOrWhiteSpace($text))
         } }
-)
+    $checks += @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }; Validate = {
+            param($text)
+            return (-not [string]::IsNullOrWhiteSpace($text))
+        } }
+}
 
 if (-not $SkipServerLog) {
     $checks += @{ Name = 'GetServerLog'; Arguments = @{ lines = 5 }; Validate = {
@@ -218,6 +299,25 @@ foreach ($check in $checks) {
     }
     catch {
         Write-Result $false $check.Name $_.Exception.Message
+    }
+}
+
+if ($ReadOnlyMode) {
+    try {
+        $response = Invoke-Mcp -Method 'tools/call' -Params @{
+            name      = 'RunCode'
+            arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }
+        }
+        $text = (@($response.result.content) | ForEach-Object { $_.text }) -join "`n"
+        if ($response.result.isError -or $text -match 'unavailable|disabled|not found|unknown') {
+            Write-Result $true 'readOnly enforcement' 'mutating tool rejected'
+        }
+        else {
+            Write-Result $false 'readOnly enforcement' 'RunCode was callable in read-only mode'
+        }
+    }
+    catch {
+        Write-Result $true 'readOnly enforcement' 'mutating tool rejected'
     }
 }
 
