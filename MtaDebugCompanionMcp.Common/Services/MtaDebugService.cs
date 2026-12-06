@@ -312,6 +312,28 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
         };
     }
 
+    public async Task<string> GetServerStatus(CancellationToken cancellationToken = default) =>
+        JsonSerializer.Serialize(
+            await GetServerStatusAsync(cancellationToken),
+            ToolResults.Json);
+
+    public async Task<string> GetResourceInfo(
+        string name,
+        CancellationToken cancellationToken = default) =>
+        JsonSerializer.Serialize(
+            await GetResourceInfoAsync(name, cancellationToken),
+            ToolResults.Json);
+
+    public async Task<string> GetLogs(
+        int lines = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await GetLogsAsync(lines, null, cancellationToken);
+        return result.Ok
+            ? JsonSerializer.Serialize(result.Entries ?? [], ToolResults.Json)
+            : JsonSerializer.Serialize(result, ToolResults.Json);
+    }
+
     public Task<ResourceActionResult> StartResourceAsync(
         string? name,
         CancellationToken cancellationToken = default) =>
