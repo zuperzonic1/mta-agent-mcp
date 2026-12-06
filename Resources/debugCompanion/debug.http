@@ -22,3 +22,22 @@ api-key: default
     "debugCompanion"
 ]
 
+###
+POST http://localhost:22005/debugCompanion/call/httpRunClient
+api-key: default
+
+[
+    "Alice",
+    "(function() return toJSON({ name = getPlayerName(localPlayer), screen = { guiGetScreenSize() } }) end)()",
+    5000
+]
+
+###
+# Replace the requestId with the value returned by httpRunClient.
+POST http://localhost:22005/debugCompanion/call/httpGetClientResponse
+api-key: default
+
+[
+    "000000000000-12345-6789"
+]
+

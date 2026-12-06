@@ -12,6 +12,12 @@
     <script src="exports/debugLog.lua" type="server" />
 	<export function="httpGetDebugLog" http="true" type="server" />
 
+    <script src="exports/client.lua" type="server" />
+	<export function="httpRunClient" http="true" type="server" />
+	<export function="httpGetClientResponse" http="true" type="server" />
+
+    <script src="client/main.lua" type="client" />
+
     <settings>
         <setting name="@apiKey" value="default"/>
     </settings>

@@ -21,6 +21,18 @@ public sealed class MtaServerDebugClient(HttpClient httpClient, MtaDebugCompanio
     public Task<string> GetLogs(CancellationToken cancellationToken = default) =>
         CallExportAsync("httpGetDebugLog", [], cancellationToken);
 
+    /// <summary>Starts a correlated Lua request on one player's MTA client.</summary>
+    public Task<string> RunClientCode(
+        string player,
+        string code,
+        int timeoutMs,
+        CancellationToken cancellationToken = default) =>
+        CallExportAsync("httpRunClient", [player, code, timeoutMs], cancellationToken);
+
+    /// <summary>Polls the server-side cache for a client request's answer.</summary>
+    public Task<string> GetClientResponse(string requestId, CancellationToken cancellationToken = default) =>
+        CallExportAsync("httpGetClientResponse", [requestId], cancellationToken);
+
     /// <summary>
     /// Calls a debugCompanion export and unwraps MTA's HTTP envelope. The HTTP
     /// API responds with a JSON array containing the Lua return values, e.g.
