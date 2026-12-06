@@ -1,6 +1,9 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using MtaDebugCompanionMcp.Common.Clients;
 using MtaDebugCompanionMcp.Common.Configuration;
+using MtaDebugCompanionMcp.Common.Diagnostics;
+using MtaDebugCompanionMcp.Common.Security;
 using MtaDebugCompanionMcp.Common.Services;
 
 namespace MtaDebugCompanionMcp.Common;
@@ -8,7 +11,8 @@ namespace MtaDebugCompanionMcp.Common;
 public static class MtaDebugCompanionMcpServiceCollectionExtensions
 {
     /// <summary>
-    /// Adds the Debug Companion HTTP client and the services used by the MCP tools.
+    /// Adds the Debug Companion HTTP client, security services, diagnostics and the
+    /// services used by the MCP tools.
     /// </summary>
     public static IServiceCollection AddMtaDebugCompanionMcpServices(
         this IServiceCollection services,
@@ -31,6 +35,14 @@ public static class MtaDebugCompanionMcpServiceCollectionExtensions
         services.AddTransient<DiagnosticsService>();
         services.AddTransient<RoundTelemetryService>();
         services.AddTransient<ResourceSafetyService>();
+
+        services.AddSingleton<SecretRedactor>();
+        services.AddSingleton<ToolPermissionPolicy>();
+        services.AddSingleton<AuditLogger>();
+        services.TryAddSingleton<IToolCallerAccessor, EnvironmentToolCallerAccessor>();
+        services.TryAddSingleton(new McpRuntimeInfo(AppContext.BaseDirectory, "Production"));
+        services.AddTransient<McpDiagnosticsService>();
+        services.AddTransient<ConfigBootstrapper>();
 
         return services;
     }

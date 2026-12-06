@@ -1,11 +1,9 @@
+﻿using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using MtaDebugCompanionMcp.Common.Clients;
-using MtaDebugCompanionMcp.Common.Contracts;
-using MtaDebugCompanionMcp.Common.Models;
 
 namespace MtaDebugCompanionMcp.Common.Services;
 
@@ -14,21 +12,10 @@ namespace MtaDebugCompanionMcp.Common.Services;
 /// server-side Lua executed through the existing <c>httpRun</c> export, so the
 /// MCP does not need a second transport or changes to the debug resource.
 /// </summary>
-public sealed partial class MtaDebugService(MtaServerDebugClient client)
+public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerLogReader serverLog)
 {
     private const string ResultPrefix = "Command results: ";
     private const string StringSuffix = " [string]";
-
-    public const int DefaultLogLines = 100;
-    public const int MaxLogLines = 100;
-    public const int DefaultResourceLimit = 500;
-    public const int MaxResourceLimit = 500;
-    public const int DefaultPlayerLimit = 100;
-    public const int MaxPlayerLimit = 500;
-    public const int DefaultTrackerSamples = 20;
-    public const int MaxTrackerSamples = 900;
-    public const int DefaultTrackerEvents = 50;
-    public const int MaxTrackerEvents = 500;
 
     private static readonly JsonSerializerOptions PrettyJson = new()
     {
@@ -36,332 +23,186 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    private static readonly JsonSerializerOptions CompactJson = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     // ---------------------------------------------------------------- tools
 
-    public async Task<RunCodeResult> RunCodeAsync(
-        string? code,
-        CancellationToken cancellationToken = default)
+    public async Task<string> RunCode(string? code, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
-            return ToolResult.Failure<RunCodeResult>(
-                "invalid_argument",
-                "code is required.",
-                new Dictionary<string, string?> { ["argument"] = "code" });
+            return "Error: code is required.";
         }
 
         var raw = await client.RunCode(code, cancellationToken);
-        if (IsError(raw))
-        {
-            return FromError<RunCodeResult>(raw);
-        }
-
-        var output = CleanRunOutput(raw);
-        return new RunCodeResult
-        {
-            Output = output,
-            OutputIsJson = TryPrettyJson(output) is not null
-        };
+        return CleanRunOutput(raw);
     }
 
-    public async Task<ServerStatusResult> GetServerStatusAsync(
-        CancellationToken cancellationToken = default)
-    {
-        var outcome = await QueryAsync<ServerStatusResult>(ServerStatusLua, cancellationToken);
-        return outcome.Result ?? outcome.Failure!;
-    }
+    public Task<string> GetServerStatus(CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(ServerStatusLua, cancellationToken);
 
-    public async Task<ListResourcesResult> ListResourcesAsync(
-        string? state = null,
-        int limit = DefaultResourceLimit,
-        string? cursor = null,
-        CancellationToken cancellationToken = default)
-    {
-        limit = Math.Clamp(limit, 1, MaxResourceLimit);
-        var outcome = await QueryAsync<ListResourcesResult>(
-            ListResourcesLua(state),
-            cancellationToken);
-        if (outcome.Result is not { } result)
-        {
-            return outcome.Failure!;
-        }
+    public Task<string> ListResources(string? state = null, CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(ListResourcesLua(state), cancellationToken);
 
-        var all = result.Resources ?? [];
-        var total = all.Count;
-        if (!PageInfo.TryResolveOffset(cursor, total, limit, tail: false, out var offset, out var error))
-        {
-            return InvalidCursor<ListResourcesResult>(cursor, error!);
-        }
-
-        var page = PageInfo.Create(total, offset, limit);
-        var rows = all.Skip(page.Offset).Take(page.Returned).ToList();
-
-        return result with
-        {
-            Count = rows.Count,
-            TotalCount = total,
-            Resources = rows,
-            Page = page
-        };
-    }
-
-    public async Task<GetResourceInfoResult> GetResourceInfoAsync(
-        string? name,
-        CancellationToken cancellationToken = default)
+    public Task<string> GetResourceInfo(string? name, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            return ToolResult.Failure<GetResourceInfoResult>(
-                "invalid_argument",
-                "resource name is required.",
-                new Dictionary<string, string?> { ["argument"] = "name" });
+            return Task.FromResult("Error: resource name is required.");
         }
 
-        var outcome = await QueryAsync<GetResourceInfoResult>(
-            GetResourceInfoLua(name.Trim()),
-            cancellationToken);
-        return outcome.Result ?? outcome.Failure!;
+        return QueryJsonAsync(GetResourceInfoLua(name.Trim()), cancellationToken);
     }
 
-    public async Task<ListPlayersResult> ListPlayersAsync(
-        int limit = DefaultPlayerLimit,
-        string? cursor = null,
-        CancellationToken cancellationToken = default)
-    {
-        limit = Math.Clamp(limit, 1, MaxPlayerLimit);
-        var outcome = await QueryAsync<ListPlayersResult>(ListPlayersLua, cancellationToken);
-        if (outcome.Result is not { } result)
-        {
-            return outcome.Failure!;
-        }
+    public Task<string> ListPlayers(CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(ListPlayersLua, cancellationToken);
 
-        var all = result.Players ?? [];
-        var total = all.Count;
-        if (!PageInfo.TryResolveOffset(cursor, total, limit, tail: false, out var offset, out var error))
-        {
-            return InvalidCursor<ListPlayersResult>(cursor, error!);
-        }
-
-        var page = PageInfo.Create(total, offset, limit);
-        var rows = all.Skip(page.Offset).Take(page.Returned).ToList();
-
-        return result with
-        {
-            Count = rows.Count,
-            TotalCount = total,
-            Players = rows,
-            Page = page
-        };
-    }
-
-    public async Task<GetPlayerInfoResult> GetPlayerInfoAsync(
-        string? player,
-        CancellationToken cancellationToken = default)
+    public Task<string> GetPlayerInfo(string? player, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(player))
         {
-            return ToolResult.Failure<GetPlayerInfoResult>(
-                "invalid_argument",
-                "player name is required.",
-                new Dictionary<string, string?> { ["argument"] = "player" });
+            return Task.FromResult("Error: player name is required.");
         }
 
-        var outcome = await QueryAsync<GetPlayerInfoResult>(
-            GetPlayerInfoLua(player.Trim()),
+        return QueryJsonAsync(GetPlayerInfoLua(player.Trim()), cancellationToken);
+    }
+
+    public Task<string> GetTrackerSnapshot(CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(TrackerSnapshotLua, cancellationToken);
+
+    public Task<string> GetTrackerHistory(int samples = 20, CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(TrackerHistoryLua(Math.Clamp(samples, 1, 900)), cancellationToken);
+
+    public Task<string> GetTrackerEvents(int count = 50, string? eventType = null, CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(TrackerEventsLua(Math.Clamp(count, 1, 500), eventType), cancellationToken);
+
+    public Task<string> GetServerMetrics(CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(ServerMetricsLua, cancellationToken);
+
+    public Task<string> GetElementTree(
+        string? root = null,
+        int depth = 3,
+        int limit = 100,
+        int offset = 0,
+        string? type = null,
+        CancellationToken cancellationToken = default)
+    {
+        return QueryJsonAsync(
+            ElementTreeLua(root, Math.Clamp(depth, 1, 10), Math.Clamp(limit, 1, 500), Math.Max(offset, 0), type),
             cancellationToken);
-        return outcome.Result ?? outcome.Failure!;
     }
 
-    public async Task<TrackerSnapshotResult> GetTrackerSnapshotAsync(
+    public Task<string> GetNearbyElements(
+        string? player = null,
+        double? x = null,
+        double? y = null,
+        double? z = null,
+        double radius = 50,
+        string? type = null,
+        int limit = 50,
         CancellationToken cancellationToken = default)
     {
-        var outcome = await QueryAsync<TrackerSnapshotResult>(TrackerSnapshotLua, cancellationToken);
-        return outcome.Result ?? outcome.Failure!;
-    }
+        if (string.IsNullOrWhiteSpace(player) && (x is null || y is null || z is null))
+        {
+            return Task.FromResult("Error: provide player, or x, y and z coordinates.");
+        }
 
-    public async Task<TrackerHistoryResult> GetTrackerHistoryAsync(
-        int samples = DefaultTrackerSamples,
-        string? cursor = null,
-        CancellationToken cancellationToken = default)
-    {
-        samples = Math.Clamp(samples, 1, MaxTrackerSamples);
-        var outcome = await QueryAsync<TrackerHistoryResult>(
-            TrackerHistoryLua(MaxTrackerSamples),
+        return QueryJsonAsync(
+            NearbyElementsLua(player, x, y, z, Math.Clamp(radius, 1, 500), Math.Clamp(limit, 1, 500), type),
             cancellationToken);
-        if (outcome.Result is not { } result)
-        {
-            return outcome.Failure!;
-        }
-
-        if (result.Available == false)
-        {
-            return result;
-        }
-
-        var all = result.Samples ?? [];
-        var total = all.Count;
-        if (!PageInfo.TryResolveOffset(cursor, total, samples, tail: true, out var offset, out var error))
-        {
-            return InvalidCursor<TrackerHistoryResult>(cursor, error!);
-        }
-
-        var page = PageInfo.Create(total, offset, samples);
-        var rows = all.Skip(page.Offset).Take(page.Returned).ToList();
-
-        return result with
-        {
-            SampleCount = rows.Count,
-            TotalSamples = total,
-            Samples = rows,
-            Page = page
-        };
     }
 
-    public async Task<TrackerEventsResult> GetTrackerEventsAsync(
-        int count = DefaultTrackerEvents,
-        string? eventType = null,
-        string? cursor = null,
+    public Task<string> GetElementData(
+        string? element,
+        string? key = null,
+        int limit = 200,
+        int offset = 0,
         CancellationToken cancellationToken = default)
     {
-        count = Math.Clamp(count, 1, MaxTrackerEvents);
-        var outcome = await QueryAsync<TrackerEventsResult>(
-            TrackerEventsLua(eventType),
+        if (string.IsNullOrWhiteSpace(element))
+        {
+            return Task.FromResult("Error: element is required (element ID, player name, resource name or 'root').");
+        }
+
+        return QueryJsonAsync(
+            ElementDataLua(element.Trim(), key, Math.Clamp(limit, 1, 500), Math.Max(offset, 0)),
             cancellationToken);
-        if (outcome.Result is not { } result)
-        {
-            return outcome.Failure!;
-        }
-
-        if (result.Available == false)
-        {
-            return result;
-        }
-
-        var all = result.Events ?? [];
-        var total = all.Count;
-        if (!PageInfo.TryResolveOffset(cursor, total, count, tail: true, out var offset, out var error))
-        {
-            return InvalidCursor<TrackerEventsResult>(cursor, error!);
-        }
-
-        var page = PageInfo.Create(total, offset, count);
-        var rows = all.Skip(page.Offset).Take(page.Returned).ToList();
-
-        return result with
-        {
-            Count = rows.Count,
-            Matched = total,
-            Events = rows,
-            Page = page
-        };
     }
 
-    public async Task<DebugLogsResult> GetLogsAsync(
-        int lines = DefaultLogLines,
-        string? cursor = null,
-        CancellationToken cancellationToken = default)
-    {
-        lines = Math.Clamp(lines, 1, MaxLogLines);
+    public Task<string> GetRecentChat(int count = 50, CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(TrackerEventsLua(Math.Clamp(count, 1, 200), "chat"), cancellationToken);
 
-        var raw = await client.GetLogs(cancellationToken);
-        if (IsError(raw))
-        {
-            return FromError<DebugLogsResult>(raw);
-        }
-
-        List<DebugLogEntry> entries;
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            entries = [];
-        }
-        else
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(raw);
-                var root = Normalize(document.RootElement);
-                if (root.ValueKind != JsonValueKind.Array)
-                {
-                    return InvalidResponse<DebugLogsResult>(
-                        "debug log response was not a JSON array.");
-                }
-
-                entries = root.Deserialize<List<DebugLogEntry>>(ToolResults.Json) ?? [];
-            }
-            catch (JsonException ex)
-            {
-                return InvalidResponse<DebugLogsResult>(
-                    $"debug log response was invalid JSON: {ex.Message}");
-            }
-        }
-
-        if (!PageInfo.TryResolveOffset(cursor, entries.Count, lines, tail: true, out var offset, out var error))
-        {
-            return InvalidCursor<DebugLogsResult>(cursor, error!);
-        }
-
-        var page = PageInfo.Create(entries.Count, offset, lines);
-        var rows = entries.Skip(page.Offset).Take(page.Returned).ToList();
-
-        return new DebugLogsResult
-        {
-            Count = rows.Count,
-            TotalCount = entries.Count,
-            Entries = rows,
-            Page = page
-        };
-    }
-
-    public async Task<string> GetServerStatus(CancellationToken cancellationToken = default) =>
-        JsonSerializer.Serialize(
-            await GetServerStatusAsync(cancellationToken),
-            ToolResults.Json);
-
-    public async Task<string> GetResourceInfo(
-        string name,
-        CancellationToken cancellationToken = default) =>
-        JsonSerializer.Serialize(
-            await GetResourceInfoAsync(name, cancellationToken),
-            ToolResults.Json);
-
-    public async Task<string> GetLogs(
+    public async Task<string> GetCommandOutput(
+        string? command = null,
         int lines = 100,
         CancellationToken cancellationToken = default)
     {
-        var result = await GetLogsAsync(lines, null, cancellationToken);
-        return result.Ok
-            ? JsonSerializer.Serialize(result.Entries ?? [], ToolResults.Json)
-            : JsonSerializer.Serialize(result, ToolResults.Json);
+        lines = Math.Clamp(lines, 1, 200);
+        var matches = new List<string>();
+
+        var debugRaw = await client.GetLogs(cancellationToken);
+        if (!IsError(debugRaw))
+        {
+            matches.AddRange(ExtractLogLines(debugRaw));
+        }
+
+        var serverTail = serverLog.ReadTail(500);
+        if (!string.IsNullOrWhiteSpace(serverTail) &&
+            !serverTail.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) &&
+            !serverTail.StartsWith("(server.log", StringComparison.OrdinalIgnoreCase))
+        {
+            matches.AddRange(serverTail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+
+        var filtered = string.IsNullOrWhiteSpace(command)
+            ? matches
+            : matches.Where(line => line.Contains(command.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        var distinct = filtered.Distinct(StringComparer.Ordinal).ToList();
+        var tail = distinct.Skip(Math.Max(0, distinct.Count - lines)).ToList();
+
+        return JsonSerializer.Serialize(new
+        {
+            available = tail.Count > 0,
+            command = string.IsNullOrWhiteSpace(command) ? null : command.Trim(),
+            warnings = tail.Count == 0
+                ? new[] { "No matching debugCompanion or server log lines were found. Configure serverLogPath or run the command first." }
+                : Array.Empty<string>(),
+            totalMatches = distinct.Count,
+            count = tail.Count,
+            lines = tail,
+        }, PrettyJson);
     }
 
-    public Task<ResourceActionResult> StartResourceAsync(
-        string? name,
-        CancellationToken cancellationToken = default) =>
+    public async Task<string> GetLogs(int lines = 100, CancellationToken cancellationToken = default)
+    {
+        var raw = await client.GetLogs(cancellationToken);
+        if (IsError(raw))
+        {
+            return raw;
+        }
+
+        return TailJsonArray(raw, Math.Clamp(lines, 1, 100));
+    }
+
+    public Task<string> StartResource(string? name, CancellationToken cancellationToken = default) =>
         ResourceActionAsync("start", name, cancellationToken);
 
-    public Task<ResourceActionResult> RestartResourceAsync(
-        string? name,
-        CancellationToken cancellationToken = default) =>
+    public Task<string> RestartResource(string? name, CancellationToken cancellationToken = default) =>
         ResourceActionAsync("restart", name, cancellationToken);
 
-    public Task<ResourceActionResult> StopResourceAsync(
-        string? name,
-        CancellationToken cancellationToken = default) =>
+    public Task<string> StopResource(string? name, CancellationToken cancellationToken = default) =>
         ResourceActionAsync("stop", name, cancellationToken);
 
     // ------------------------------------------------------------ resource ops
 
-    private async Task<ResourceActionResult> ResourceActionAsync(
-        string action,
-        string? name,
-        CancellationToken cancellationToken)
+    private async Task<string> ResourceActionAsync(string action, string? name, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            return ToolResult.Failure<ResourceActionResult>(
-                "invalid_argument",
-                "resource name is required.",
-                new Dictionary<string, string?> { ["argument"] = "name" });
+            return "Error: resource name is required.";
         }
 
         name = name.Trim();
@@ -373,154 +214,94 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown resource action.")
         };
 
-        var outcome = await QueryPayloadAsync(
-            ResourceActionLua(function, name),
-            cancellationToken);
+        var json = await QueryPayloadAsync(ResourceActionLua(function, name), cancellationToken);
+        return FormatResourceAction(action, name, json);
+    }
 
-        if (outcome.Payload is not { } payload)
-        {
-            return FromError<ResourceActionResult>(outcome.Raw ?? string.Empty);
-        }
-
+    private static string FormatResourceAction(string action, string name, string json)
+    {
         try
         {
-            var data = payload.Deserialize<ResourceActionPayload>(ToolResults.Json);
-            if (data is null)
+            using var document = JsonDocument.Parse(json);
+            var root = Normalize(document.RootElement);
+
+            if (root.TryGetProperty("error", out var error) &&
+                error.ValueKind == JsonValueKind.String &&
+                error.GetString() == "resource_not_found")
             {
-                return InvalidResponse<ResourceActionResult>(
-                    "resource action returned an empty payload.");
+                return $"Resource '{name}' was not found. Use ListResources to see installed resources.";
             }
 
-            var after = data.AfterState;
-            var actionSucceeded = action switch
+            var before = GetString(root, "before") ?? "unknown";
+            var after = GetString(root, "after") ?? "unknown";
+
+            return action switch
             {
-                "start" => after == "running",
-                "restart" => after == "running",
-                "stop" => after != "running",
-                _ => false
+                "start" when after == "running" =>
+                    before == "running"
+                        ? $"Resource '{name}' is already running."
+                        : $"Started resource '{name}' ({before} -> {after}).",
+                "restart" when after == "running" =>
+                    $"Restarted resource '{name}' ({before} -> {after}).",
+                "stop" when after != "running" =>
+                    $"Stopped resource '{name}' ({before} -> {after}).",
+                "start" =>
+                    $"Failed to start resource '{name}' ({before} -> {after}). Check GetLogs for script errors.",
+                "restart" =>
+                    $"Failed to restart resource '{name}' ({before} -> {after}). Check GetLogs for script errors.",
+                _ =>
+                    $"Failed to stop resource '{name}' ({before} -> {after}). Check GetLogs for script errors."
             };
-
-            var result = new ResourceActionResult
-            {
-                Action = action,
-                Name = data.Name ?? name,
-                Found = data.Found,
-                BeforeState = data.BeforeState,
-                AfterState = after,
-                ActionSucceeded = actionSucceeded
-            };
-
-            if (data.Found == false)
-            {
-                result.Ok = false;
-                result.ErrorCode = "resource_not_found";
-                result.Message =
-                    $"Resource '{name}' was not found. Use ListResources to see installed resources.";
-            }
-            else if (!actionSucceeded)
-            {
-                result.Ok = false;
-                result.ErrorCode = $"resource_{action}_failed";
-                result.Message = result.ToLegacyText();
-            }
-
-            return result;
-        }
-        catch (JsonException ex)
-        {
-            return InvalidResponse<ResourceActionResult>(
-                $"resource action returned invalid JSON: {ex.Message}");
-        }
-    }
-
-    // ------------------------------------------------------------- execution
-
-    private async Task<QueryOutcome<T>> QueryAsync<T>(
-        string lua,
-        CancellationToken cancellationToken)
-        where T : ToolResult, new()
-    {
-        var raw = await client.RunCode(lua, cancellationToken);
-        if (IsError(raw))
-        {
-            return new QueryOutcome<T>(null, FromError<T>(raw));
-        }
-
-        var payloadText = ExtractRunPayload(raw);
-        if (payloadText is null)
-        {
-            return new QueryOutcome<T>(
-                null,
-                InvalidResponse<T>("debugCompanion returned an unexpected response."));
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payloadText);
-            var payload = Normalize(document.RootElement).Clone();
-            var result = payload.Deserialize<T>(ToolResults.Json);
-            if (result is null)
-            {
-                return new QueryOutcome<T>(
-                    null,
-                    InvalidResponse<T>("debugCompanion returned an empty payload."));
-            }
-
-            result.Ok = true;
-            result.ErrorCode = null;
-            result.Message = null;
-            result.Details = null;
-            result.GeneratedAtUtc = DateTimeOffset.UtcNow;
-            return new QueryOutcome<T>(result, null);
-        }
-        catch (JsonException ex)
-        {
-            // Keep the failure actionable but avoid echoing a potentially large
-            // Lua traceback as structured data.
-            return new QueryOutcome<T>(
-                null,
-                InvalidResponse<T>($"debugCompanion returned invalid JSON: {ex.Message}"));
-        }
-    }
-
-    public async Task<string> QueryJsonAsync(
-        string lua,
-        CancellationToken cancellationToken = default)
-    {
-        var outcome = await QueryPayloadAsync(lua, cancellationToken);
-        if (outcome.Payload is { } payload)
-        {
-            return payload.GetRawText();
-        }
-
-        return outcome.Raw ?? "null";
-    }
-
-    private async Task<RawQueryOutcome> QueryPayloadAsync(
-        string lua,
-        CancellationToken cancellationToken)
-    {
-        var raw = await client.RunCode(lua, cancellationToken);
-        if (IsError(raw))
-        {
-            return new RawQueryOutcome(null, raw);
-        }
-
-        var payloadText = ExtractRunPayload(raw);
-        if (payloadText is null)
-        {
-            return new RawQueryOutcome(null, raw);
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payloadText);
-            return new RawQueryOutcome(Normalize(document.RootElement).Clone(), null);
         }
         catch (JsonException)
         {
-            return new RawQueryOutcome(null, raw);
+            return json;
         }
+    }
+
+    private static string? GetString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    // ------------------------------------------------------------- execution
+
+    public async Task<string> QueryJsonAsync(string lua, CancellationToken cancellationToken)
+    {
+        var raw = await client.RunCode(lua, cancellationToken);
+        if (IsError(raw))
+        {
+            return raw;
+        }
+
+        var payload = ExtractRunPayload(raw);
+        if (payload is null)
+        {
+            return raw;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return JsonSerializer.Serialize(Normalize(document.RootElement), PrettyJson);
+        }
+        catch (JsonException)
+        {
+            // Keep the original text (for example a Lua error or an older
+            // debug resource that returns a different shape).
+            return raw;
+        }
+    }
+
+    private async Task<string> QueryPayloadAsync(string lua, CancellationToken cancellationToken)
+    {
+        var raw = await client.RunCode(lua, cancellationToken);
+        if (IsError(raw))
+        {
+            return raw;
+        }
+
+        return ExtractRunPayload(raw) ?? raw;
     }
 
     private static bool IsError(string text)
@@ -529,28 +310,6 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
         return trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("Unauthorised", StringComparison.OrdinalIgnoreCase);
     }
-
-    private static T FromError<T>(string raw) where T : ToolResult, new()
-    {
-        var message = raw.Trim();
-        if (message.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
-        {
-            message = message["Error:".Length..].Trim();
-        }
-
-        return ToolResult.Failure<T>(
-            "server_error",
-            message.Length == 0 ? "The MTA server returned an empty error response." : message);
-    }
-
-    private static T InvalidResponse<T>(string message) where T : ToolResult, new() =>
-        ToolResult.Failure<T>("invalid_response", message);
-
-    private static T InvalidCursor<T>(string? cursor, string message) where T : ToolResult, new() =>
-        ToolResult.Failure<T>(
-            "invalid_cursor",
-            message,
-            new Dictionary<string, string?> { ["cursor"] = cursor });
 
     /// <summary>
     /// httpRun wraps a single return value as <c>Command results: &lt;value&gt; [string]</c>.
@@ -617,16 +376,101 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
         return root;
     }
 
-    private sealed record QueryOutcome<T>(T? Result, T? Failure) where T : ToolResult;
-
-    private sealed record RawQueryOutcome(JsonElement? Payload, string? Raw);
-
-    private sealed record ResourceActionPayload
+    private static string TailJsonArray(string json, int lines)
     {
-        [JsonPropertyName("found")] public bool? Found { get; init; }
-        [JsonPropertyName("name")] public string? Name { get; init; }
-        [JsonPropertyName("beforeState")] public string? BeforeState { get; init; }
-        [JsonPropertyName("afterState")] public string? AfterState { get; init; }
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return "[]";
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = Normalize(document.RootElement);
+            if (root.ValueKind != JsonValueKind.Array)
+            {
+                return json;
+            }
+
+            var total = root.GetArrayLength();
+            var take = Math.Min(lines, total);
+            var start = total - take;
+
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartArray();
+                for (var i = start; i < total; i++)
+                {
+                    root[i].WriteTo(writer);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
+    /// <summary>Flattens the debugCompanion log JSON into plain lines.</summary>
+    private static IEnumerable<string> ExtractLogLines(string raw)
+    {
+        var lines = new List<string>();
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = Normalize(document.RootElement);
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in root.EnumerateArray())
+                {
+                    var line = DescribeLogItem(item);
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        lines.Add(line);
+                    }
+                }
+            }
+            else
+            {
+                var line = DescribeLogItem(root);
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    lines.Add(line);
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            lines.AddRange(raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+
+        return lines;
+    }
+
+    private static string? DescribeLogItem(JsonElement item)
+    {
+        if (item.ValueKind == JsonValueKind.String)
+        {
+            return item.GetString();
+        }
+
+        if (item.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var name in new[] { "message", "text", "line", "output" })
+            {
+                if (item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
+                {
+                    return value.GetString();
+                }
+            }
+        }
+
+        return item.GetRawText();
     }
 
     // ------------------------------------------------------------ Lua source
@@ -660,6 +504,429 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             })
         end)()
         """;
+
+    private const string ServerMetricsLua = """
+        (function()
+            local function safe(name, ...)
+                local fn = _G[name]
+                if type(fn) ~= "function" then return nil end
+                local ok, value = pcall(fn, ...)
+                if not ok then return nil end
+                return value
+            end
+
+            local function sanitize(value, depth)
+                depth = depth or 0
+                if depth > 3 then return tostring(value) end
+                local kind = type(value)
+                if kind == "nil" or kind == "boolean" or kind == "number" or kind == "string" then
+                    return value
+                end
+                if isElement(value) then
+                    return { element = getElementType(value), id = getElementID(value) }
+                end
+                if kind ~= "table" then
+                    return tostring(value)
+                end
+
+                local result = {}
+                local count = 0
+                for key, item in pairs(value) do
+                    count = count + 1
+                    if count > 100 then
+                        result.__truncated = true
+                        break
+                    end
+                    result[tostring(key)] = sanitize(item, depth + 1)
+                end
+                return result
+            end
+
+            local players = #getElementsByType("player")
+            local vehicles = #getElementsByType("vehicle")
+            local peds = #getElementsByType("ped")
+            local objects = #getElementsByType("object")
+            local pickups = #getElementsByType("pickup")
+            local markers = #getElementsByType("marker")
+            local blips = #getElementsByType("blip")
+            local resources = getResources()
+            local running = 0
+            for _, resource in ipairs(resources) do
+                if getResourceState(resource) == "running" then
+                    running = running + 1
+                end
+            end
+
+            local memoryKb = collectgarbage("count")
+            local network = safe("getNetworkStats")
+            local performance = safe("getPerformanceStats")
+
+            return toJSON({
+                serverName = getServerName(),
+                fps = safe("getServerFPS"),
+                uptimeSeconds = math.floor(getTickCount() / 1000),
+                memory = {
+                    luaKb = math.floor(memoryKb),
+                    luaMb = math.floor(memoryKb / 1024 * 100) / 100,
+                    serverBytes = safe("getServerMemoryUsage")
+                },
+                players = {
+                    current = players,
+                    max = getMaxPlayers()
+                },
+                entities = {
+                    players = players,
+                    vehicles = vehicles,
+                    peds = peds,
+                    objects = objects,
+                    pickups = pickups,
+                    markers = markers,
+                    blips = blips
+                },
+                resources = {
+                    total = #resources,
+                    running = running
+                },
+                network = sanitize(network),
+                networkAvailable = network ~= nil,
+                performance = sanitize(performance),
+                performanceAvailable = performance ~= nil,
+                ports = {
+                    game = getServerPort(),
+                    http = getServerHttpPort()
+                },
+                now = getRealTime().timestamp
+            })
+        end)()
+        """;
+
+    private static string ElementTreeLua(string? root, int depth, int limit, int offset, string? type)
+    {
+        var rootRef = string.IsNullOrWhiteSpace(root) ? "nil" : LuaQuote(root.Trim());
+        var typeFilter = string.IsNullOrWhiteSpace(type) ? "nil" : LuaQuote(type.Trim().ToLowerInvariant());
+
+        return $$"""
+            (function(rootRef, maxDepth, limit, offset, typeFilter)
+                local function elementId(element)
+                    local ok, id = pcall(getElementID, element)
+                    if ok and id then return tostring(id) end
+                    return nil
+                end
+
+                local function label(element)
+                    local kind = getElementType(element)
+                    if kind == "player" then return getPlayerName(element) end
+                    if kind == "resource" then return getResourceName(element) end
+                    local id = elementId(element)
+                    if id then return id end
+                    return tostring(element)
+                end
+
+                local function resolve(ref)
+                    if not ref or ref == "" or ref == "root" then return getRootElement() end
+                    local numeric = tonumber(ref)
+                    if numeric then
+                        local ok, element = pcall(getElementByID, tostring(ref))
+                        if ok and element then return element end
+                    end
+                    local player = getPlayerFromName(ref)
+                    if player then return player end
+                    local resource = getResourceFromName(ref)
+                    if resource and type(getResourceRootElement) == "function" then
+                        local ok, element = pcall(getResourceRootElement, resource)
+                        if ok and element then return element end
+                    end
+                    return nil
+                end
+
+                local startElement = resolve(rootRef)
+                if not startElement then
+                    return toJSON({
+                        found = false,
+                        root = rootRef,
+                        hint = "Use root, an element ID, a player name or a resource name."
+                    })
+                end
+
+                if typeFilter and typeFilter ~= "" then
+                    typeFilter = string.lower(typeFilter)
+                end
+
+                local rows = {}
+                local scanned = 0
+                local matched = 0
+                local maxScan = 10000
+
+                local function walk(element, level)
+                    if scanned >= maxScan then return end
+                    scanned = scanned + 1
+                    local kind = getElementType(element)
+                    if not typeFilter or typeFilter == "" or kind == typeFilter then
+                        matched = matched + 1
+                        if matched > offset and #rows < limit then
+                            rows[#rows + 1] = {
+                                id = elementId(element),
+                                type = kind,
+                                name = label(element),
+                                depth = level
+                            }
+                        end
+                    end
+
+                    if level < maxDepth then
+                        local children = getElementChildren(element)
+                        for _, child in ipairs(children) do
+                            walk(child, level + 1)
+                        end
+                    end
+                end
+
+                walk(startElement, 0)
+
+                return toJSON({
+                    found = true,
+                    root = { id = elementId(startElement), type = getElementType(startElement), name = label(startElement) },
+                    depth = maxDepth,
+                    offset = offset,
+                    limit = limit,
+                    scanned = scanned,
+                    matched = matched,
+                    count = #rows,
+                    hasMore = matched > offset + #rows,
+                    nextOffset = offset + #rows,
+                    truncated = scanned >= maxScan,
+                    elements = rows
+                })
+            end)({{rootRef}}, {{depth}}, {{limit}}, {{offset}}, {{typeFilter}})
+            """;
+    }
+
+    private static string NearbyElementsLua(
+        string? player,
+        double? x,
+        double? y,
+        double? z,
+        double radius,
+        int limit,
+        string? type)
+    {
+        var playerRef = string.IsNullOrWhiteSpace(player) ? "nil" : LuaQuote(player.Trim());
+        var typeFilter = string.IsNullOrWhiteSpace(type) ? "nil" : LuaQuote(type.Trim().ToLowerInvariant());
+
+        return $$"""
+            (function(playerRef, px, py, pz, radius, limit, typeFilter)
+                local function elementId(element)
+                    local ok, id = pcall(getElementID, element)
+                    if ok and id then return tostring(id) end
+                    return nil
+                end
+
+                local function label(element)
+                    local kind = getElementType(element)
+                    if kind == "player" then return getPlayerName(element) end
+                    if kind == "resource" then return getResourceName(element) end
+                    local id = elementId(element)
+                    if id then return id end
+                    return tostring(element)
+                end
+
+                local source = nil
+                if playerRef and playerRef ~= "" then
+                    source = getPlayerFromName(playerRef)
+                    if not source then
+                        local needle = string.lower(playerRef)
+                        for _, candidate in ipairs(getElementsByType("player")) do
+                            if string.find(string.lower(getPlayerName(candidate)), needle, 1, true) then
+                                source = candidate
+                                break
+                            end
+                        end
+                    end
+                    if not source then
+                        return toJSON({ found = false, reason = "player not found", player = playerRef })
+                    end
+                    local ok, sx, sy, sz = pcall(getElementPosition, source)
+                    if not ok then
+                        return toJSON({ found = false, reason = "player position is unavailable", player = playerRef })
+                    end
+                    px, py, pz = sx, sy, sz
+                end
+
+                if not px or not py or not pz then
+                    return toJSON({ found = false, reason = "x, y and z are required when no player is supplied" })
+                end
+
+                local dimension = source and getElementDimension(source) or 0
+                if typeFilter and typeFilter ~= "" then
+                    typeFilter = string.lower(typeFilter)
+                end
+
+                local candidates = nil
+                if typeFilter and typeFilter ~= "" then
+                    candidates = getElementsByType(typeFilter)
+                else
+                    local gather = _G.getElements
+                    if type(gather) == "function" then
+                        local ok, result = pcall(gather)
+                        if ok then
+                            candidates = result
+                        end
+                    end
+                    if type(candidates) ~= "table" then
+                        candidates = {}
+                        for _, kind in ipairs({ "player", "vehicle", "ped", "object", "pickup", "marker", "blip", "resource" }) do
+                            for _, element in ipairs(getElementsByType(kind)) do
+                                candidates[#candidates + 1] = element
+                            end
+                        end
+                    end
+                end
+
+                local rows = {}
+                for _, element in ipairs(candidates) do
+                    local ok, ex, ey, ez = pcall(getElementPosition, element)
+                    if ok and ex and ey and ez and getElementDimension(element) == dimension then
+                        local dx, dy, dz = ex - px, ey - py, ez - pz
+                        local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+                        if distance <= radius then
+                            rows[#rows + 1] = {
+                                id = elementId(element),
+                                type = getElementType(element),
+                                name = label(element),
+                                distance = math.floor(distance * 10 + 0.5) / 10,
+                                position = { x = ex, y = ey, z = ez }
+                            }
+                        end
+                    end
+                end
+
+                table.sort(rows, function(a, b) return a.distance < b.distance end)
+                local result = {}
+                for index = 1, math.min(#rows, limit) do
+                    result[#result + 1] = rows[index]
+                end
+
+                return toJSON({
+                    found = true,
+                    source = {
+                        player = source and getPlayerName(source) or nil,
+                        position = { x = px, y = py, z = pz },
+                        dimension = dimension,
+                        radius = radius
+                    },
+                    totalMatched = #rows,
+                    count = #result,
+                    elements = result
+                })
+            end)({{playerRef}}, {{LuaNumber(x)}}, {{LuaNumber(y)}}, {{LuaNumber(z)}}, {{LuaNumber(radius)}}, {{limit}}, {{typeFilter}})
+            """;
+    }
+
+    private static string ElementDataLua(string elementRef, string? key, int limit, int offset)
+    {
+        var keyRef = string.IsNullOrWhiteSpace(key) ? "nil" : LuaQuote(key.Trim());
+
+        return $$"""
+            (function(ref, key, limit, offset)
+                local function elementId(element)
+                    local ok, id = pcall(getElementID, element)
+                    if ok and id then return tostring(id) end
+                    return nil
+                end
+
+                local function label(element)
+                    local kind = getElementType(element)
+                    if kind == "player" then return getPlayerName(element) end
+                    if kind == "resource" then return getResourceName(element) end
+                    local id = elementId(element)
+                    if id then return id end
+                    return tostring(element)
+                end
+
+                local function resolve(value)
+                    if not value or value == "" or value == "root" then return getRootElement() end
+                    local numeric = tonumber(value)
+                    if numeric then
+                        local ok, element = pcall(getElementByID, tostring(value))
+                        if ok and element then return element end
+                    end
+                    local player = getPlayerFromName(value)
+                    if player then return player end
+                    local resource = getResourceFromName(value)
+                    if resource and type(getResourceRootElement) == "function" then
+                        local ok, element = pcall(getResourceRootElement, resource)
+                        if ok and element then return element end
+                    end
+                    return nil
+                end
+
+                local function encode(value)
+                    local kind = type(value)
+                    if kind == "nil" then return nil end
+                    if kind == "string" or kind == "number" or kind == "boolean" then return value end
+                    if isElement(value) then
+                        return { type = getElementType(value), id = elementId(value), name = label(value) }
+                    end
+                    if kind == "table" then
+                        local ok, json = pcall(toJSON, value)
+                        if ok then return { type = "table", json = json } end
+                        return tostring(value)
+                    end
+                    return tostring(value)
+                end
+
+                local element = resolve(ref)
+                if not element then
+                    return toJSON({ found = false, element = ref })
+                end
+
+                local rows = {}
+                if key and key ~= "" then
+                    local exists = true
+                    if type(hasElementData) == "function" then
+                        local ok, has = pcall(hasElementData, element, key)
+                        exists = ok and has == true
+                    end
+                    local ok, value = pcall(getElementData, element, key)
+                    if exists and ok then
+                        rows[1] = { key = key, value = encode(value) }
+                    end
+                else
+                    local ok, data = pcall(getAllElementData, element)
+                    if ok and type(data) == "table" then
+                        for dataKey, value in pairs(data) do
+                            rows[#rows + 1] = { key = tostring(dataKey), value = encode(value) }
+                        end
+                    end
+                end
+
+                table.sort(rows, function(a, b) return a.key < b.key end)
+                local total = #rows
+                local result = {}
+                for index = offset + 1, math.min(total, offset + limit) do
+                    result[#result + 1] = rows[index]
+                end
+
+                return toJSON({
+                    found = true,
+                    element = { id = elementId(element), type = getElementType(element), name = label(element) },
+                    key = key and key ~= "" and key or nil,
+                    total = total,
+                    count = #result,
+                    offset = offset,
+                    limit = limit,
+                    hasMore = offset + #result < total,
+                    nextOffset = offset + #result,
+                    data = result
+                })
+            end)({{LuaQuote(elementRef)}}, {{keyRef}}, {{limit}}, {{offset}})
+            """;
+    }
+
+    private static string LuaNumber(double? value) =>
+        value is null || double.IsNaN(value.Value) || double.IsInfinity(value.Value)
+            ? "nil"
+            : value.Value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private static string ListResourcesLua(string? state)
     {
@@ -1042,12 +1309,12 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             """;
     }
 
-    private static string TrackerEventsLua(string? eventType)
+    private static string TrackerEventsLua(int count, string? eventType)
     {
         var filter = string.IsNullOrWhiteSpace(eventType) ? "nil" : LuaQuote(eventType.Trim());
 
         return $$"""
-            (function(filter)
+            (function(count, filter)
                 local tracker = getResourceFromName("dev_tracker")
                 if not tracker then
                     return toJSON({ available = false, reason = "resource 'dev_tracker' is not installed on this server" })
@@ -1080,13 +1347,21 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
                     end
                 end
 
+                local start = #matches - count + 1
+                if start < 1 then start = 1 end
+                local rows = {}
+                for i = start, #matches do
+                    rows[#rows + 1] = matches[i]
+                end
+
                 return toJSON({
                     available = true,
                     totalEvents = #events,
                     matched = #matches,
-                    events = matches
+                    count = #rows,
+                    events = rows
                 })
-            end)({{filter}})
+            end)({{count}}, {{filter}})
             """;
     }
 
@@ -1096,18 +1371,13 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             (function(name)
                 local resource = getResourceFromName(name)
                 if not resource then
-                    return toJSON({ found = false, name = name })
+                    return toJSON({ ok = false, error = "resource_not_found", name = name })
                 end
 
-                local beforeState = getResourceState(resource)
-                {{functionName}}(resource)
-                local afterState = getResourceState(resource)
-                return toJSON({
-                    found = true,
-                    name = name,
-                    beforeState = beforeState,
-                    afterState = afterState
-                })
+                local before = getResourceState(resource)
+                local ok = {{functionName}}(resource)
+                local after = getResourceState(resource)
+                return toJSON({ ok = ok, name = name, before = before, after = after })
             end)({{LuaQuote(name)}})
             """;
     }
@@ -1150,3 +1420,5 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
     [GeneratedRegex(@"^(?<value>.*) \[(?<type>string|number|boolean|nil|table|userdata|function|thread|element:[a-z]+)\]$", RegexOptions.Singleline)]
     private static partial Regex SingleResultPattern();
 }
+
+

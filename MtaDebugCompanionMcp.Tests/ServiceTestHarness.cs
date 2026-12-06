@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Text.Json;
 using MtaDebugCompanionMcp.Common.Clients;
@@ -28,7 +28,7 @@ internal static class ServiceTestHarness
         {
             BaseAddress = new Uri(options.ServerHost)
         };
-        return new MtaDebugService(new MtaServerDebugClient(http, options));
+        return new MtaDebugService(new MtaServerDebugClient(http, options), new ServerLogReader(options));
     }
 
     private sealed class FakeHandler(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
@@ -48,3 +48,4 @@ internal static class ServiceTestHarness
         }
     }
 }
+
