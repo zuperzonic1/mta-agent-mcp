@@ -78,9 +78,9 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
     public Task<string> GetTrackerEvents(int count = 50, string? eventType = null) =>
         QueryJsonAsync(TrackerEventsLua(Math.Clamp(count, 1, 500), eventType));
 
-    public async Task<string> GetLogs(int lines = 100)
+    public async Task<string> GetLogs(int lines = 100, CancellationToken cancellationToken = default)
     {
-        var raw = await client.GetLogs();
+        var raw = await client.GetLogs(cancellationToken);
         if (IsError(raw))
         {
             return raw;
@@ -165,9 +165,9 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
 
     // ------------------------------------------------------------- execution
 
-    private async Task<string> QueryJsonAsync(string lua)
+    public async Task<string> QueryJsonAsync(string lua, CancellationToken cancellationToken = default)
     {
-        var raw = await client.RunCode(lua);
+        var raw = await client.RunCode(lua, cancellationToken);
         if (IsError(raw))
         {
             return raw;
@@ -801,7 +801,7 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             """;
     }
 
-    private static string LuaQuote(string value)
+    public static string LuaQuote(string value)
     {
         var builder = new StringBuilder(value.Length + 2);
         builder.Append('"');

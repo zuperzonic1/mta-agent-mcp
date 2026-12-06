@@ -1,0 +1,927 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+using MtaDebugCompanionMcp.Common.Configuration;
+
+namespace MtaDebugCompanionMcp.Common.Services;
+
+/// <summary>
+/// Read-only resource validation, guarded restarts and ACL diagnostics.
+/// Validation compiles Lua on the MTA server with loadstring(); it never runs
+/// the resource's code. Restarts report load errors and can best-effort restore
+/// the previous resource state, not the previous file contents.
+/// </summary>
+public sealed class ResourceSafetyService(
+    MtaDebugService debug,
+    LogWatcherService logs,
+    MtaDebugCompanionOptions options)
+{
+    private const long MaxFileBytes = 256 * 1024;
+    private const long MaxTotalBytes = 2 * 1024 * 1024;
+    private const int MaxFiles = 200;
+
+    // ----------------------------------------------------------- validation
+
+    public async Task<string> ValidateResourceAsync(string? name, CancellationToken cancellationToken = default)
+    {
+        var location = LocateResource(name, out var requestedName);
+        if (!location.Available)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                valid = (bool?)null,
+                reason = location.Reason,
+                resourcesRoot = location.ResourcesRoot,
+                notes = location.Notes
+            });
+        }
+
+        var parserAvailable = true;
+        string? parserError = null;
+        var checks = new List<object>();
+        var checkedCount = 0;
+        var failedCount = 0;
+        var skippedCount = 0;
+        long totalBytes = 0;
+
+        foreach (var file in location.Files.Take(MaxFiles))
+        {
+            if (!file.Exists)
+            {
+                failedCount++;
+                checks.Add(new
+                {
+                    file = file.RelativePath,
+                    type = file.Type,
+                    referenced = file.Referenced,
+                    ok = false,
+                    error = "file not found"
+                });
+                continue;
+            }
+
+            long length;
+            try
+            {
+                length = new FileInfo(file.FullPath).Length;
+            }
+            catch (Exception ex)
+            {
+                skippedCount++;
+                checks.Add(new
+                {
+                    file = file.RelativePath,
+                    type = file.Type,
+                    referenced = file.Referenced,
+                    ok = (bool?)null,
+                    skipped = true,
+                    error = "could not stat file: " + ex.Message
+                });
+                continue;
+            }
+
+            if (length > MaxFileBytes || totalBytes + length > MaxTotalBytes)
+            {
+                skippedCount++;
+                checks.Add(new
+                {
+                    file = file.RelativePath,
+                    type = file.Type,
+                    referenced = file.Referenced,
+                    bytes = length,
+                    ok = (bool?)null,
+                    skipped = true,
+                    error = length > MaxFileBytes
+                        ? $"file is larger than the {MaxFileBytes / 1024} KiB validation limit"
+                        : $"validation total would exceed the {MaxTotalBytes / (1024 * 1024)} MiB limit"
+                });
+                continue;
+            }
+
+            string source;
+            try
+            {
+                source = await ReadLuaTextAsync(file.FullPath, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                skippedCount++;
+                checks.Add(new
+                {
+                    file = file.RelativePath,
+                    type = file.Type,
+                    referenced = file.Referenced,
+                    bytes = length,
+                    ok = (bool?)null,
+                    skipped = true,
+                    error = "could not read file: " + ex.Message
+                });
+                continue;
+            }
+
+            totalBytes += length;
+            var compile = await CompileAsync(source, "@/resources/" + file.RelativePath.Replace('\\', '/'), cancellationToken);
+            if (compile is null)
+            {
+                parserAvailable = false;
+                parserError = "the MTA server did not return a usable loadstring() result";
+                break;
+            }
+
+            checkedCount++;
+            if (!compile.Ok)
+            {
+                failedCount++;
+            }
+
+            checks.Add(new
+            {
+                file = file.RelativePath,
+                type = file.Type,
+                referenced = file.Referenced,
+                bytes = length,
+                ok = compile.Ok,
+                error = compile.Ok ? null : compile.Error
+            });
+        }
+
+        var extraFiles = Math.Max(0, location.Files.Count - MaxFiles);
+        if (extraFiles > 0)
+        {
+            skippedCount += extraFiles;
+            checks.Add(new
+            {
+                file = "(remaining files)",
+                type = "limit",
+                referenced = false,
+                ok = (bool?)null,
+                skipped = true,
+                error = $"{extraFiles} file(s) were not checked because of the {MaxFiles}-file limit"
+            });
+        }
+
+        var metaOk = location.MetaError is null;
+        if (location.MetaError is not null)
+        {
+            failedCount++;
+        }
+
+        var complete = skippedCount == 0 && parserAvailable;
+        var valid = complete && metaOk && failedCount == 0;
+
+        return JsonToolOutput.Serialize(new
+        {
+            available = true,
+            resource = location.ResourceName,
+            path = location.ResourcePath,
+            metaPath = location.MetaPath,
+            metaParsed = metaOk,
+            metaError = location.MetaError,
+            parser = parserAvailable
+                ? "MTA server-side loadstring() compile-only check; source is never executed"
+                : "unavailable",
+            parserAvailable,
+            parserError,
+            valid,
+            complete,
+            fileCount = location.Files.Count,
+            checkedCount,
+            failedCount,
+            skippedCount,
+            totalBytes,
+            limits = new
+            {
+                maxFiles = MaxFiles,
+                maxFileBytes = MaxFileBytes,
+                maxTotalBytes = MaxTotalBytes
+            },
+            files = checks,
+            notes = location.Notes
+        });
+    }
+
+    private async Task<CompileResult?> CompileAsync(string source, string chunkName, CancellationToken cancellationToken)
+    {
+        var lua = $$"""
+            local function compile()
+                local fn, err = loadstring({{MtaDebugService.LuaQuote(source)}}, {{MtaDebugService.LuaQuote(chunkName)}})
+                return { ok = fn ~= nil, error = err }
+            end
+            local ok, result = pcall(compile)
+            if not ok then
+                return toJSON({ ok = false, error = tostring(result) })
+            end
+            return toJSON(result)
+            """;
+
+        var raw = await debug.QueryJsonAsync(lua, cancellationToken);
+        if (JsonToolOutput.IsErrorText(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = JsonToolOutput.Normalize(document.RootElement);
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("ok", out var okElement) ||
+                okElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                return null;
+            }
+
+            var error = root.TryGetProperty("error", out var errorElement) && errorElement.ValueKind == JsonValueKind.String
+                ? errorElement.GetString()
+                : null;
+            return new CompileResult(okElement.GetBoolean(), error);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record CompileResult(bool Ok, string? Error);
+
+    // ------------------------------------------------------------ restart
+
+    public async Task<string> RestartResourceSafeAsync(
+        string? name,
+        bool rollbackOnFailure = false,
+        CancellationToken cancellationToken = default)
+    {
+        var requestedName = name?.Trim();
+        if (string.IsNullOrWhiteSpace(requestedName))
+        {
+            return JsonToolOutput.Serialize(new { ok = false, stage = "preflight", reason = "resource name is required" });
+        }
+
+        var validation = await ValidateResourceAsync(requestedName, cancellationToken);
+        JsonElement validationRoot;
+        try
+        {
+            using var document = JsonDocument.Parse(validation);
+            validationRoot = JsonToolOutput.Normalize(document.RootElement).Clone();
+        }
+        catch (JsonException)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "validate",
+                resource = requestedName,
+                reason = "validation returned a non-JSON response",
+                validation
+            });
+        }
+
+        if (validationRoot.ValueKind != JsonValueKind.Object ||
+            JsonToolOutput.GetBool(validationRoot, "available") != true)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "validate",
+                resource = requestedName,
+                reason = JsonToolOutput.GetString(validationRoot, "reason") ?? "resource validation is unavailable",
+                validation = validationRoot
+            });
+        }
+
+        if (JsonToolOutput.GetBool(validationRoot, "valid") != true)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "validate",
+                resource = requestedName,
+                reason = "validation did not pass" +
+                    (JsonToolOutput.GetBool(validationRoot, "complete") == true ? "" : " (validation was incomplete)"),
+                restarted = false,
+                validation = validationRoot
+            });
+        }
+
+        var before = await ReadStateAsync(requestedName, cancellationToken);
+        if (before is null)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "preflight",
+                resource = requestedName,
+                reason = "could not read the resource state; the MTA server may be unreachable"
+            });
+        }
+
+        var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 2;
+        var restartLua = $$"""
+            local resource = getResourceFromName({{MtaDebugService.LuaQuote(requestedName)}})
+            if not resource then
+                return toJSON({ available = false, reason = "resource not found" })
+            end
+            local called, result, message = pcall(restartResource, resource)
+            local failure = nil
+            if getResourceLoadFailureReason then
+                local ok, value = pcall(getResourceLoadFailureReason, resource)
+                if ok then failure = value end
+            end
+            return toJSON({
+                available = true,
+                pcallOk = called,
+                accepted = called and result ~= false,
+                result = type(result) == "boolean" and result or tostring(result),
+                error = (not called) and tostring(result)
+                    or ((result == false) and (message and tostring(message) or "restartResource returned false") or nil),
+                state = getResourceState(resource),
+                failureReason = failure
+            })
+            """;
+
+        var restartRaw = await debug.QueryJsonAsync(restartLua, cancellationToken);
+        if (JsonToolOutput.IsErrorText(restartRaw))
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "restart",
+                resource = requestedName,
+                before,
+                restarted = false,
+                reason = restartRaw
+            });
+        }
+
+        JsonElement restartRoot;
+        try
+        {
+            using var document = JsonDocument.Parse(restartRaw);
+            restartRoot = JsonToolOutput.Normalize(document.RootElement).Clone();
+        }
+        catch (JsonException)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "restart",
+                resource = requestedName,
+                before,
+                restarted = false,
+                reason = "restart returned a non-JSON response",
+                response = restartRaw
+            });
+        }
+
+        if (JsonToolOutput.GetBool(restartRoot, "available") != true)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                ok = false,
+                stage = "restart",
+                resource = requestedName,
+                before,
+                restarted = false,
+                reason = JsonToolOutput.GetString(restartRoot, "reason") ?? "resource not found"
+            });
+        }
+
+        await Task.Delay(1400, cancellationToken);
+
+        var after = await ReadStateAsync(requestedName, cancellationToken);
+        var errorsRaw = await logs.GetResourceErrorsAsync(requestedName, 30, since, cancellationToken);
+        JsonElement? errorsRoot = null;
+        try
+        {
+            using var document = JsonDocument.Parse(errorsRaw);
+            errorsRoot = JsonToolOutput.Normalize(document.RootElement).Clone();
+        }
+        catch (JsonException)
+        {
+            // Keep the raw error report below; it is still useful evidence.
+        }
+
+        var accepted = JsonToolOutput.GetBool(restartRoot, "accepted") == true;
+        var finalState = after?.State ?? JsonToolOutput.GetString(restartRoot, "state");
+        var failureReason = after?.FailureReason ?? JsonToolOutput.GetString(restartRoot, "failureReason");
+        var errorCount = errorsRoot is { } er ? GetCount(er, "errors") : 0;
+        var warningCount = errorsRoot is { } wr ? GetCount(wr, "warnings") : 0;
+        var ok = accepted && after is { Exists: true } && finalState is not "failed" && failureReason is null;
+
+        object? rollback = null;
+        if (rollbackOnFailure && !ok)
+        {
+            rollback = await RestoreStateAsync(requestedName, before.State, cancellationToken);
+        }
+
+        return JsonToolOutput.Serialize(new
+        {
+            ok,
+            stage = "restart",
+            resource = requestedName,
+            restarted = true,
+            accepted,
+            before,
+            after,
+            validation = new
+            {
+                valid = JsonToolOutput.GetBool(validationRoot, "valid"),
+                checkedCount = JsonToolOutput.GetInt(validationRoot, "checkedCount"),
+                failedCount = JsonToolOutput.GetInt(validationRoot, "failedCount"),
+                skippedCount = JsonToolOutput.GetInt(validationRoot, "skippedCount")
+            },
+            load = new
+            {
+                state = finalState,
+                failureReason,
+                errorCount,
+                warningCount
+            },
+            errors = errorsRoot,
+            rollback,
+            rollbackRequested = rollbackOnFailure,
+            rollbackKind = "resource state only; file content is not versioned by this tool",
+            notes = new[]
+            {
+                "Success means the restart was accepted and the resource did not report a load failure. Existing runtime errors/warnings are reported separately.",
+                "Rollback restores the previous running/stopped state when possible; it does not undo file edits."
+            }
+        });
+    }
+
+    private async Task<ResourceState?> ReadStateAsync(string name, CancellationToken cancellationToken)
+    {
+        var lua = $$"""
+            local resource = getResourceFromName({{MtaDebugService.LuaQuote(name)}})
+            if not resource then
+                return toJSON({ exists = false })
+            end
+            local failure = nil
+            if getResourceLoadFailureReason then
+                local ok, value = pcall(getResourceLoadFailureReason, resource)
+                if ok then failure = value end
+            end
+            return toJSON({
+                exists = true,
+                state = getResourceState(resource),
+                failureReason = failure
+            })
+            """;
+
+        var raw = await debug.QueryJsonAsync(lua, cancellationToken);
+        if (JsonToolOutput.IsErrorText(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = JsonToolOutput.Normalize(document.RootElement);
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("exists", out var existsElement) ||
+                existsElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                return null;
+            }
+
+            return new ResourceState(
+                existsElement.GetBoolean(),
+                JsonToolOutput.GetString(root, "state"),
+                JsonToolOutput.GetString(root, "failureReason"));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<object> RestoreStateAsync(string name, string? previousState, CancellationToken cancellationToken)
+    {
+        var action = previousState?.ToLowerInvariant() switch
+        {
+            "running" => "start",
+            "loaded" => "start",
+            "stopped" => "stop",
+            _ => "start"
+        };
+
+        var lua = $$"""
+            local resource = getResourceFromName({{MtaDebugService.LuaQuote(name)}})
+            if not resource then
+                return toJSON({ ok = false, reason = "resource not found" })
+            end
+            local action = {{MtaDebugService.LuaQuote(action)}}
+            local called, result = pcall(action == "start" and startResource or stopResource, resource)
+            return toJSON({
+                ok = called and result ~= false,
+                action = action,
+                pcallOk = called,
+                result = type(result) == "boolean" and result or tostring(result),
+                state = getResourceState(resource)
+            })
+            """;
+
+        var raw = await debug.QueryJsonAsync(lua, cancellationToken);
+        if (JsonToolOutput.IsErrorText(raw))
+        {
+            return new { attempted = true, ok = false, action, previousState, error = raw };
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var root = JsonToolOutput.Normalize(document.RootElement);
+            return new
+            {
+                attempted = true,
+                ok = JsonToolOutput.GetBool(root, "ok") == true,
+                action,
+                previousState,
+                result = root.TryGetProperty("result", out var resultElement) ? resultElement.Clone() : (JsonElement?)null,
+                state = JsonToolOutput.GetString(root, "state")
+            };
+        }
+        catch (JsonException)
+        {
+            return new { attempted = true, ok = false, action, previousState, error = "rollback returned non-JSON", response = raw };
+        }
+    }
+
+    private sealed record ResourceState(bool Exists, string? State, string? FailureReason);
+
+    // ---------------------------------------------------------------- ACL
+
+    public Task<string> GetACLInfoAsync(string? subject, CancellationToken cancellationToken = default)
+    {
+        var normalized = string.IsNullOrWhiteSpace(subject) ? null : subject.Trim();
+        if (normalized is { Length: > 200 })
+        {
+            return Task.FromResult(JsonToolOutput.Serialize(new
+            {
+                available = false,
+                reason = "subject must be 200 characters or fewer"
+            }));
+        }
+
+        var subjectLua = normalized is null ? "nil" : MtaDebugService.LuaQuote(normalized);
+        return debug.QueryJsonAsync(GetAclInfoLua(subjectLua), cancellationToken);
+    }
+
+    private static string GetAclInfoLua(string subjectLua) => $$"""
+        (function(subject)
+            local function safe(fn, ...)
+                if type(fn) ~= "function" then return nil end
+                local ok, value = pcall(fn, ...)
+                if not ok then return nil end
+                return value
+            end
+
+            local groups = aclGroupList()
+            local aclElements = aclList()
+            if type(groups) ~= "table" or type(aclElements) ~= "table" then
+                return toJSON({ available = false, reason = "ACL API is unavailable or denied for this resource" })
+            end
+
+            local function names(elements, nameFn)
+                local output = {}
+                for _, element in ipairs(elements or {}) do
+                    local name = safe(nameFn, element)
+                    if name then output[#output + 1] = name end
+                end
+                table.sort(output)
+                return output
+            end
+
+            local function rightsOf(aclElementsForRights)
+                local seen = {}
+                local rights = {}
+                for _, acl in ipairs(aclElementsForRights or {}) do
+                    for _, right in ipairs(safe(aclListRights, acl) or {}) do
+                        if not seen[right] then
+                            seen[right] = true
+                            rights[#rights + 1] = right
+                        end
+                    end
+                end
+                table.sort(rights)
+                return rights
+            end
+
+            local function groupSummary(group)
+                return {
+                    name = safe(aclGroupGetName, group),
+                    objects = names(safe(aclGroupListObjects, group), function(value) return value end),
+                    acls = names(safe(aclGroupListACL, group), aclGetName),
+                    rights = rightsOf(safe(aclGroupListACL, group) or {})
+                }
+            end
+
+            if not subject or subject == "" then
+                local groupRows = {}
+                for _, group in ipairs(groups) do
+                    groupRows[#groupRows + 1] = groupSummary(group)
+                end
+                table.sort(groupRows, function(a, b) return (a.name or "") < (b.name or "") end)
+
+                local aclRows = {}
+                for _, acl in ipairs(aclElements) do
+                    aclRows[#aclRows + 1] = {
+                        name = safe(aclGetName, acl),
+                        rights = rightsOf({ acl })
+                    }
+                end
+                table.sort(aclRows, function(a, b) return (a.name or "") < (b.name or "") end)
+
+                return toJSON({
+                    available = true,
+                    subject = nil,
+                    groupCount = #groupRows,
+                    aclCount = #aclRows,
+                    groups = groupRows,
+                    acls = aclRows,
+                    note = "Read-only ACL snapshot. Effective rights are the union of rights from ACLs attached to the subject's groups."
+                })
+            end
+
+            local group = nil
+            if string.sub(subject, 1, 6) == "group." then
+                group = aclGetGroup(string.sub(subject, 7))
+            else
+                group = aclGetGroup(subject)
+            end
+
+            if group then
+                return toJSON({
+                    available = true,
+                    subject = subject,
+                    kind = "group",
+                    found = true,
+                    group = groupSummary(group),
+                    note = "A group name may be supplied with or without the 'group.' prefix."
+                })
+            end
+
+            local objectGroups = safe(aclObjectGetGroups, subject)
+            if type(objectGroups) ~= "table" then
+                objectGroups = {}
+                for _, candidate in ipairs(groups) do
+                    if safe(isObjectInACLGroup, subject, candidate) then
+                        objectGroups[#objectGroups + 1] = candidate
+                    end
+                end
+            end
+
+            local rows = {}
+            local allAcls = {}
+            for _, objectGroup in ipairs(objectGroups) do
+                rows[#rows + 1] = groupSummary(objectGroup)
+                for _, acl in ipairs(safe(aclGroupListACL, objectGroup) or {}) do
+                    allAcls[#allAcls + 1] = acl
+                end
+            end
+            table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") end)
+
+            local kind = "object"
+            if string.sub(subject, 1, 5) == "user." then
+                kind = "user"
+            elseif string.sub(subject, 1, 9) == "resource." then
+                kind = "resource"
+            end
+
+            return toJSON({
+                available = true,
+                subject = subject,
+                kind = kind,
+                found = #rows > 0,
+                groups = rows,
+                rights = rightsOf(allAcls),
+                note = "Objects are normally named user.<account> or resource.<resource>. No ACL changes are made."
+            })
+        end)({{subjectLua}})
+        """;
+
+    // ----------------------------------------------------------- discovery
+
+    private ResourceLocation LocateResource(string? name, out string? requestedName)
+    {
+        requestedName = name?.Trim();
+        var notes = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(requestedName))
+        {
+            return ResourceLocation.Unavailable("resource name is required", null, notes);
+        }
+
+        if (requestedName is "." or ".." ||
+            requestedName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            requestedName.Contains('/') ||
+            requestedName.Contains('\\') ||
+            requestedName.Contains("..", StringComparison.Ordinal))
+        {
+            return ResourceLocation.Unavailable("resource name contains invalid path characters", null, notes);
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ServerLogPath))
+        {
+            return ResourceLocation.Unavailable(
+                "serverLogPath is not configured; set serverLogPath so the resources directory can be located",
+                null,
+                notes);
+        }
+
+        string resourcesRoot;
+        try
+        {
+            var logPath = Path.GetFullPath(options.ServerLogPath);
+            var logDirectory = Path.GetDirectoryName(logPath);
+            var deathmatchDirectory = logDirectory is null ? null : Path.GetDirectoryName(logDirectory);
+            if (deathmatchDirectory is null)
+            {
+                return ResourceLocation.Unavailable("could not derive the MTA deathmatch directory from serverLogPath", null, notes);
+            }
+            resourcesRoot = Path.GetFullPath(Path.Combine(deathmatchDirectory, "resources"));
+        }
+        catch (Exception ex)
+        {
+            return ResourceLocation.Unavailable("could not resolve serverLogPath: " + ex.Message, null, notes);
+        }
+
+        if (!Directory.Exists(resourcesRoot))
+        {
+            return ResourceLocation.Unavailable("resources directory was not found", resourcesRoot, notes);
+        }
+
+        var resourcePath = Path.GetFullPath(Path.Combine(resourcesRoot, requestedName));
+        if (!IsWithinRoot(resourcePath, resourcesRoot))
+        {
+            return ResourceLocation.Unavailable("resource path escapes the resources directory", resourcesRoot, notes);
+        }
+
+        if (!Directory.Exists(resourcePath))
+        {
+            return ResourceLocation.Unavailable($"resource directory '{requestedName}' was not found", resourcesRoot, notes);
+        }
+
+        var metaPath = Path.Combine(resourcePath, "meta.xml");
+        string? metaError = null;
+        var referenced = new Dictionary<string, ScriptReference>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(metaPath))
+        {
+            metaError = "meta.xml was not found";
+        }
+        else
+        {
+            try
+            {
+                var settings = new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null
+                };
+                using var reader = XmlReader.Create(metaPath, settings);
+                var document = XDocument.Load(reader, LoadOptions.SetLineInfo);
+                foreach (var element in document.Descendants().Where(e => e.Name.LocalName == "script"))
+                {
+                    var source = ((string?)element.Attribute("src"))?.Trim();
+                    if (string.IsNullOrWhiteSpace(source))
+                    {
+                        continue;
+                    }
+
+                    if (!source.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
+                    {
+                        notes.Add($"Skipped non-Lua script '{source}'.");
+                        continue;
+                    }
+
+                    var fullPath = Path.GetFullPath(Path.Combine(
+                        resourcePath,
+                        source.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
+                    if (!IsWithinRoot(fullPath, resourcePath))
+                    {
+                        notes.Add($"Skipped out-of-resource script path '{source}'.");
+                        continue;
+                    }
+
+                    var type = ((string?)element.Attribute("type"))?.Trim();
+                    if (string.IsNullOrWhiteSpace(type))
+                    {
+                        type = "server";
+                    }
+
+                    var key = fullPath;
+                    if (!referenced.ContainsKey(key))
+                    {
+                        referenced[key] = new ScriptReference(
+                            Path.GetRelativePath(resourcePath, fullPath),
+                            fullPath,
+                            type,
+                            true);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                metaError = "meta.xml could not be parsed: " + ex.Message;
+            }
+        }
+
+        var files = new List<ScriptReference>();
+        files.AddRange(referenced.Values);
+
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(resourcePath, "*.lua", SearchOption.AllDirectories))
+            {
+                var fullPath = Path.GetFullPath(path);
+                if (referenced.ContainsKey(fullPath))
+                {
+                    continue;
+                }
+
+                files.Add(new ScriptReference(
+                    Path.GetRelativePath(resourcePath, fullPath),
+                    fullPath,
+                    "unreferenced",
+                    false));
+            }
+        }
+        catch (Exception ex)
+        {
+            notes.Add("Could not enumerate all Lua files: " + ex.Message);
+        }
+
+        if (files.Count == 0)
+        {
+            notes.Add("No Lua files were found in the resource.");
+        }
+
+        files.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
+
+        return new ResourceLocation(
+            true,
+            null,
+            requestedName,
+            resourcePath,
+            metaPath,
+            metaError,
+            files,
+            resourcesRoot,
+            notes);
+    }
+
+    private static bool IsWithinRoot(string candidate, string root)
+    {
+        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var normalizedCandidate = candidate.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int GetCount(JsonElement root, string property) =>
+        root.TryGetProperty("counts", out var counts)
+            ? JsonToolOutput.GetInt(counts, property) ?? 0
+            : 0;
+
+    private static async Task<string> ReadLuaTextAsync(string path, CancellationToken cancellationToken)
+    {
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        }
+
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Latin1.GetString(bytes);
+        }
+    }
+
+    private sealed record ScriptReference(string RelativePath, string FullPath, string Type, bool Referenced)
+    {
+        public bool Exists => File.Exists(FullPath);
+    }
+
+    private sealed record ResourceLocation(
+        bool Available,
+        string? Reason,
+        string? ResourceName,
+        string? ResourcePath,
+        string? MetaPath,
+        string? MetaError,
+        List<ScriptReference> Files,
+        string? ResourcesRoot,
+        List<string> Notes)
+    {
+        public static ResourceLocation Unavailable(string reason, string? resourcesRoot, List<string> notes) =>
+            new(false, reason, null, null, null, null, [], resourcesRoot, notes);
+    }
+}
