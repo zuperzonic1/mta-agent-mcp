@@ -129,7 +129,10 @@ try {
         'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
         'RunClientCode', 'GetClientState', 'SendKey', 'ClickUI',
-        'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents'
+        'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents',
+        'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
+        'GetRoundState', 'GetRoundPlayers', 'GetDimensionPlayers', 'GetTrackerEventsFiltered',
+        'ValidateResource', 'RestartResourceSafe', 'GetACLInfo'
     )
 
     $missing = @($required | Where-Object { $_ -notin $toolNames })
@@ -138,6 +141,27 @@ try {
     }
     else {
         Write-Result $false 'tools/list' "missing: $($missing -join ', ')"
+    }
+
+    $byName = @{}
+    foreach ($tool in $list.result.tools) { $byName[$tool.name] = $tool }
+    $annotationChecks = @(
+        @{ Name = 'GetConnectionDiagnostics'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
+        @{ Name = 'GetRoundState'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
+        @{ Name = 'ValidateResource'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
+        @{ Name = 'RestartResourceSafe'; ReadOnly = $false; Destructive = $true; Idempotent = $false }
+    )
+    foreach ($expected in $annotationChecks) {
+        $tool = $byName[$expected.Name]
+        if ($null -eq $tool -or $null -eq $tool.annotations) {
+            Write-Result $false "annotations/$($expected.Name)" 'missing annotations'
+            continue
+        }
+
+        $ok = ($tool.annotations.readOnlyHint -eq $expected.ReadOnly) -and
+              ($tool.annotations.destructiveHint -eq $expected.Destructive) -and
+              ($tool.annotations.idempotentHint -eq $expected.Idempotent)
+        Write-Result $ok "annotations/$($expected.Name)" "readOnly=$($tool.annotations.readOnlyHint) destructive=$($tool.annotations.destructiveHint) idempotent=$($tool.annotations.idempotentHint)"
     }
 }
 catch {
@@ -190,6 +214,51 @@ $checks = @(
             param($text)
             $parsed = $text | ConvertFrom-Json
             return ($parsed -is [array])
+        } },
+    @{ Name = 'GetConnectionDiagnostics'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.http -and $null -ne $json.configuration)
+        } },
+    @{ Name = 'WaitForLog'; Arguments = @{ pattern = '__smoke_test_unlikely_pattern__'; timeoutMs = 200; mode = 'text' }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.matched -eq $false -and $json.timedOut -eq $true)
+        } },
+    @{ Name = 'GetResourceErrors'; Arguments = @{ name = 'debugCompanion'; lines = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.available -and $null -ne $json.counts)
+        } },
+    @{ Name = 'ValidateResource'; Arguments = @{ name = 'debugCompanion' }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.available -and $json.resource -eq 'debugCompanion')
+        } },
+    @{ Name = 'GetACLInfo'; Arguments = @{ subject = 'resource.debugCompanion' }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.available)
+        } },
+    @{ Name = 'GetRoundState'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.available)
+        } },
+    @{ Name = 'GetRoundPlayers'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $false) -or ($null -ne $json.playerCount)
+        } },
+    @{ Name = 'GetDimensionPlayers'; Arguments = @{ dimension = 0 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.dimension -eq 0 -and $null -ne $json.counts)
+        } },
+    @{ Name = 'GetTrackerEventsFiltered'; Arguments = @{ limit = 3 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.available)
         } },
     @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()' }; Validate = {
             param($text)

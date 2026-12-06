@@ -1,21 +1,23 @@
-# MTA Agent MCP
+﻿# MTA Agent MCP
 
-A local [Model Context Protocol](https://modelcontextprotocol.io) server that gives AI agents first-class access to a running **Multi Theft Auto: San Andreas** development server: status, resources, players, live telemetry, logs, screenshots, arbitrary server-side Lua, and correlated client-side debugging for one online player.
+A local [Model Context Protocol](https://modelcontextprotocol.io) server that gives AI agents first-class access to a running **Multi Theft Auto: San Andreas** development server: status, resources, players, live telemetry, log watching, round/dimension state, syntax validation, safe restarts, ACL diagnostics, screenshots, arbitrary server-side Lua, and correlated client-side debugging for one online player.
 
 It is designed for a trusted developer workstation. The MCP process talks to the existing `debugCompanion` resource over its HTTP API, so it does not need a second transport, a database, or a game client plugin.
 
 ```
-MCP client (opencode / Claude / Cursor / …)
-        │  Streamable HTTP, stateless
-        ▼
+MCP client (opencode / Claude / Cursor / â€¦)
+        â”‚  Streamable HTTP, stateless
+        â–¼
 MtaDebugCompanionMcp.Http        http://localhost:5277
-        │
-        ├── MtaDebugService ──► MtaServerDebugClient ──► http://127.0.0.1:22005/debugCompanion/call/<export>
-        │                                                   │
-        │                                                   └── debugCompanion resource (Lua) on the MTA server
-        ├── MtaClientDebugService ──► httpRunClient / httpGetClientResponse ──► MTA client (runCode + result)
-        ├── ServerLogReader ──► tails mods/deathmatch/logs/server.log
-        └── ScreenshotService ──► PowerShell + PrintWindow ──► PNG in %TEMP%\opencode
+        â”‚
+        â”œâ”€â”€ MtaDebugService â”€â”€â–º MtaServerDebugClient â”€â”€â–º http://127.0.0.1:22005/debugCompanion/call/<export>
+        â”‚                                                   â”‚
+        â”‚                                                   â””â”€â”€ debugCompanion resource (Lua) on the MTA server
+        â”œâ”€â”€ MtaClientDebugService â”€â”€â–º httpRunClient / httpGetClientResponse â”€â”€â–º MTA client (runCode + result)
+        â”œâ”€â”€ ServerLogReader â”€â”€â–º tails mods/deathmatch/logs/server.log
+        â”œâ”€â”€ LogWatcherService â”€â”€â–º cursors, WaitForLog, per-resource errors
+        â”œâ”€â”€ ResourceSafetyService â”€â”€â–º meta.xml + server-side loadstring() validation
+        â””â”€â”€ ScreenshotService â”€â”€â–º PowerShell + PrintWindow â”€â”€â–º PNG in %TEMP%\opencode
 ```
 
 ## Contents
@@ -56,8 +58,8 @@ Configuration is read from `appsettings.json`, then overridden by `appsettings.l
 | --- | --- | --- |
 | `serverHost` | `http://127.0.0.1:22005` | MTA HTTP endpoint. Use `127.0.0.1` rather than `localhost`; MTA binds IPv4. |
 | `apiKey` | `default` | Value sent in the `api-key` header to `debugCompanion`. Must match the resource's `@apiKey` setting. |
-| `serverLogPath` | empty | Absolute path to the MTA server's `server.log`, used by `GetServerLog`. When empty, the tool explains how to configure it. |
-| `requestTimeoutSeconds` | `20` | Timeout for each `debugCompanion` HTTP call (clamped to 1–300). |
+| `serverLogPath` | empty | Absolute path to the MTA server's `server.log`, used by `GetServerLog`, `WaitForLog`, `GetResourceErrors`, `ValidateResource` and `RestartResourceSafe`. When empty, file-log and validation tools explain how to configure it. The resources directory is derived as `<deathmatch>/resources` from the log path. |
+| `requestTimeoutSeconds` | `20` | Timeout for each `debugCompanion` HTTP call (clamped to 1â€“300). |
 
 Create `MtaDebugCompanionMcp.Http\appsettings.local.json` (never commit it):
 
@@ -209,12 +211,12 @@ Tools that return collections accept an opaque `cursor` plus a page size:
 
 | Tool | Page size | Default page | Cursors |
 | --- | --- | --- | --- |
-| `GetServerLog` | `lines` (default 100, 1–2000) | newest lines | `page.prevCursor` / `page.nextCursor` |
-| `GetLogs` | `lines` (default 100, 1–100) | newest entries | `page.prevCursor` / `page.nextCursor` |
-| `ListResources` | `limit` (default 500, 1–500) | oldest/first | `page.nextCursor` / `page.prevCursor` |
-| `ListPlayers` | `limit` (default 100, 1–500) | first | `page.nextCursor` / `page.prevCursor` |
-| `GetTrackerHistory` | `samples` (default 20, 1–900) | newest samples | `page.prevCursor` / `page.nextCursor` |
-| `GetTrackerEvents` | `count` (default 50, 1–500) | newest events | `page.prevCursor` / `page.nextCursor` |
+| `GetServerLog` | `lines` (default 100, 1â€“2000) | newest lines | `page.prevCursor` / `page.nextCursor` |
+| `GetLogs` | `lines` (default 100, 1â€“100) | newest entries | `page.prevCursor` / `page.nextCursor` |
+| `ListResources` | `limit` (default 500, 1â€“500) | oldest/first | `page.nextCursor` / `page.prevCursor` |
+| `ListPlayers` | `limit` (default 100, 1â€“500) | first | `page.nextCursor` / `page.prevCursor` |
+| `GetTrackerHistory` | `samples` (default 20, 1â€“900) | newest samples | `page.prevCursor` / `page.nextCursor` |
+| `GetTrackerEvents` | `count` (default 50, 1â€“500) | newest events | `page.prevCursor` / `page.nextCursor` |
 
 Paged results always include:
 
@@ -232,15 +234,27 @@ Paged results always include:
 
 Cursors are opaque base64url values; do not parse them. They encode an offset (`v1:<n>`) and are best-effort: the underlying live collection can change between calls. Out-of-range offsets are clamped, and malformed cursors produce `ok: false` with `errorCode: "invalid_cursor"`. Omit `cursor` to get the documented default page.
 
+New tools carry MCP annotations. Read-only diagnostics and telemetry use `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `RestartResourceSafe` is marked non-read-only, destructive and non-idempotent. `RunCode` and the original resource controls remain unannotated for compatibility, so clients should not assume they are safe.
+
 ### Server and logs
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
 | `GetServerStatus` | none | Server name, uptime, player/max counts, resource state counts, game/HTTP ports. |
-| `GetServerLog` | `lines` (default 100, 1–2000), `cursor` | Tail of the on-disk `server.log`. Requires `serverLogPath`. The configured API key is redacted if it appears in the log. Text fallback is plain newline-separated lines. |
-| `GetLogs` | `lines` (default 100, 1–100), `cursor` | MTA's in-memory debug log (`message`, `level`, `file`, `line`, `time`, `color`). Text fallback is a bare JSON array. |
-| `Screenshot` | `focus` (default `true`), `windowTitle` (default `MTA: San Andreas`), `processName` (default `gta_sa`), `delayMs` (0–2000, default 150) | Capture the game client area to a PNG and return it as an MCP image block plus text (path, dimensions, size, captured window). Restores/focuses the window first by default; use `focus: false` to capture without stealing focus. |
+| `GetServerLog` | `lines` (default 100, 1â€“2000), `cursor` | Tail of the on-disk `server.log`. Requires `serverLogPath`. The configured API key is redacted if it appears in the log. Text fallback is plain newline-separated lines. |
+| `GetLogs` | `lines` (default 100, 1â€“100), `cursor` | MTA's in-memory debug log (`message`, `level`, `file`, `line`, `time`, `color`). Text fallback is a bare JSON array. |
+| `Screenshot` | `focus` (default `true`), `windowTitle` (default `MTA: San Andreas`), `processName` (default `gta_sa`), `delayMs` (0â€“2000, default 150) | Capture the game client area to a PNG and return it as an MCP image block plus text (path, dimensions, size, captured window). Restores/focuses the window first by default; use `focus: false` to capture without stealing focus. |
 | `RunCode` | `code`, optional `progress`, `cancellationToken` | Run server-side Lua. Return structured data with an IIFE and `toJSON(...)`. Can mutate server state. Supports progress notifications and cancellation. |
+
+### Log watching and diagnostics
+
+| Tool | Arguments | Description |
+| --- | --- | --- |
+| `WaitForLog` | `pattern`, `timeoutMs` (default 5000, 0â€“60000), `sinceCursor`, `source` (`auto`, `memory`, `file`), `mode` (`regex` or `text`), `ignoreCase` (default true) | Wait for a match in MTA's in-memory debug log and/or the on-disk `server.log`. Returns the matching line, source, cursor and wait time, or a clean timeout result. Pass the returned `cursor` as `sinceCursor` to continue. `timeoutMs: 0` performs one scan. Never changes server state. |
+| `GetResourceErrors` | `name`, `lines` (default 20, 1â€“200), `since` (optional Unix seconds) | Errors and warnings for one resource, merged from the in-memory log and the last 2000 `server.log` lines. Returns `counts.errors`, `counts.warnings`, source availability and the latest matching lines with timestamps. |
+| `GetConnectionDiagnostics` | none | One-call MCP â†’ MTA health check: configured host, HTTP status/latency, API key validity, TCP checks for HTTP and game ports, server identity/player counts, MCP process/uptime, and the last error. The game port is UDP, so its TCP result is informational only. The API key is never returned. |
+
+`WaitForLog` cursors are `memory:<unixTime>:<count>`, `file:<byteOffset>` and `auto:<time>:<count>:<offset>`. A memory cursor can miss entries evicted from the 100-entry in-memory cache; `server.log` is authoritative for older lines.
 
 ### Resources
 
@@ -254,11 +268,21 @@ Cursors are opaque base64url values; do not parse them. They encode an offset (`
 
 Resource operations pre-check the resource and report `beforeState -> afterState` instead of throwing on missing resources.
 
+#### Safe resource workflow and ACL diagnostics
+
+| Tool | Arguments | Description |
+| --- | --- | --- |
+| `ValidateResource` | `name` | Locates the resource under the `resources` directory derived from `serverLogPath`, reads `meta.xml`, and compile-checks every referenced script plus unreferenced `.lua` files using MTA's `loadstring()` in compile-only mode. Returns `valid`, check counts and per-file syntax errors. Limits: 200 files, 256 KiB/file, 2 MiB total; a skipped file makes `valid: false`. |
+| `RestartResourceSafe` | `name`, `rollbackOnFailure` (default false) | Validates first and refuses to restart when any Lua file fails to compile. Then restarts, waits ~1.4 s, and reports before/after state, `getResourceLoadFailureReason`, and errors/warnings logged since the restart. With `rollbackOnFailure: true`, a failed restart best-effort restores the previous running/stopped state (not file contents). |
+| `GetACLInfo` | `subject` (optional) | Read-only ACL snapshot. With no subject: every ACL with rights, every group with objects and ACLs. With `group.Admin` or `Admin`: group members/ACLs/rights. With `user.<account>` or `resource.<name>`: group memberships and effective rights (union of attached ACLs). No ACL changes are made. |
+
+Validation sends Lua source to the server's `loadstring()` and never executes it. It needs `serverLogPath` set to the real `.../mods/deathmatch/logs/server.log`; otherwise it returns `available: false` with a reason. Static validation cannot catch runtime errors, so always inspect the restart result and `load`/`errors` fields.
+
 ### Players
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
-| `ListPlayers` | `limit` (default 100, 1–500), `cursor` | Online players: account, guest flag, ping, health, armour, team, vehicle, position, speed. |
+| `ListPlayers` | `limit` (default 100, 1â€“500), `cursor` | Online players: account, guest flag, ping, health, armour, team, vehicle, position, speed. |
 | `GetPlayerInfo` | `player` | Exact name, account name, or name fragment. Includes stats, position/rotation/velocity, weapon/ammo, animation, vehicle details, and recent `dev_tracker` client telemetry when available. |
 
 Both work with zero players online; `GetPlayerInfo` returns `found: false` plus the online list for unknown names.
@@ -269,9 +293,9 @@ These tools operate on one connected player's MTA client. The `player` argument 
 
 | Tool | Arguments | Description |
 | --- | --- | --- |
-| `RunClientCode` | `player`, `code`, `timeoutMs` (default 5000, clamped 250–30000) | Run client-side Lua on that player. Return structured data with an IIFE and `toJSON(...)`. Can change client/UI state. |
+| `RunClientCode` | `player`, `code`, `timeoutMs` (default 5000, clamped 250â€“30000) | Run client-side Lua on that player. Return structured data with an IIFE and `toJSON(...)`. Can change client/UI state. |
 | `GetClientState` | `player` | Generic client snapshot: interior/dimension, position/rotation/velocity, health/armour, dead/ducked/onGround/moveState, downed element data when present, screen size, camera position/target/roll/FOV, weapon/ammo, vehicle, HUD visibility, cursor, and ped control states. |
-| `SendKey` | `player`, `key`, `downMs` (default 120, clamped 1–5000) | Guarded test helper: press and auto-release one ped control. Shortcuts: `w`/`up`, `s`/`down`, `a`, `d`, `space`, `shift`, `ctrl`, `mouse1`, `mouse2`, `q`; direct control names such as `forwards`, `jump`, `fire` are also accepted. `enter_exit` and non-working radio controls are rejected. |
+| `SendKey` | `player`, `key`, `downMs` (default 120, clamped 1â€“5000) | Guarded test helper: press and auto-release one ped control. Shortcuts: `w`/`up`, `s`/`down`, `a`, `d`, `space`, `shift`, `ctrl`, `mouse1`, `mouse2`, `q`; direct control names such as `forwards`, `jump`, `fire` are also accepted. `enter_exit` and non-working radio controls are rejected. |
 | `ClickUI` | `player`, `screenX`, `screenY` | **Unavailable.** MTA has no safe API to synthesize a real mouse click at arbitrary screen coordinates; faking `onClientGUIClick` would bypass input handling. The tool explains this and suggests `RunClientCode` for a real handler/export or `SendKey` for keyboard controls. |
 
 `GetClientState` is a convenience wrapper around `RunClientCode` with a canned, read-only client IIFE. Optional values are omitted when the client cannot provide them (for example before spawn or while a custom camera is active). Product-specific state such as PVE downed flags is reported only when the game mode publishes generic element data (`downed`, `isDowned`, `knocked`, `isKnocked`); the tools do not depend on it.
@@ -301,8 +325,19 @@ These tools read the optional `dev_tracker` resource read-only. If it is missing
 | Tool | Arguments | Description |
 | --- | --- | --- |
 | `GetTrackerSnapshot` | none | Live per-player samples plus the last 100 events. |
-| `GetTrackerHistory` | `samples` (default 20, 1–900), `cursor` | Recent 2-second samples, newest last. |
-| `GetTrackerEvents` | `count` (default 50, 1–500), `eventType` (optional), `cursor` | Tracked gameplay events: join/quit, chat, command, damage, wasted, spawn, vehicle enter/exit, weapon switch, pickups, markers, colshapes, clicks, login/logout, element data. Dynamic event fields are preserved verbatim. |
+| `GetTrackerHistory` | `samples` (default 20, 1-900), `cursor` | Recent 2-second samples, newest last. |
+| `GetTrackerEvents` | `count` (default 50, 1-500), `eventType` (optional), `cursor` | Tracked gameplay events: join/quit, chat, command, damage, wasted, spawn, vehicle enter/exit, weapon switch, pickups, markers, colshapes, clicks, login/logout, element data. Dynamic event fields are preserved verbatim. |
+| `GetTrackerEventsFiltered` | `player`, `dimension`, `since`, `until`, `eventType`, `limit` (default 50, 1-500) | Server-side filtered events. `player` is a case-insensitive substring of the event player/attacker/killer; `since`/`until` accept Unix seconds or milliseconds; `eventType` is exact; newest matches are kept. Dimension comes from `event.player.dimension` when present, otherwise from the live online player, so historical dimension coverage is best-effort. |
+
+### Round telemetry (`jfm_jefferson_pve`, optional)
+
+These tools read only element data; filtered tracker events use the optional `dev_tracker` export. They never access private round objects or call mutating debug exports. They return `available: false` with a reason when `jfm_jefferson_pve` is missing or not running. Round dimensions use `1000 + roundId`; the shared root HUD (`jfm_pve:phase`, mobs/bosses, loot, stage, difficulty) reflects the last round that pushed it, not necessarily the requested round.
+
+| Tool | Arguments | Description |
+| --- | --- | --- |
+| `GetRoundState` | `roundId` (optional) | Observable round state: dimension, tagged online players with role/health/flags and root HUD. Omit `roundId` to summarize all rounds represented by online players. Internal party state is not read because the only export is admin-gated and can activate a round. |
+| `GetRoundPlayers` | `roundId` (optional) | Online players assigned via `jfm_pve:round`, with account, role, dimension, interior, health/armor, ping, downed/bleedout/invuln, position and vehicle. Also returns round summaries and the untagged player count. |
+| `GetDimensionPlayers` | `dimension` (default 0) | Every player in one dimension plus player/ped/vehicle counts. Works without `jfm_jefferson_pve`. |
 
 ### MCP annotations
 
@@ -323,13 +358,13 @@ All tools (except `Screenshot`) accept a `cancellationToken`. `RunCode`, `StartR
 // tools/call
 { "name": "GetServerStatus", "arguments": {} }
 
-// tools/call — first page of failed resources
+// tools/call â€” first page of failed resources
 { "name": "ListResources", "arguments": { "state": "failed", "limit": 50 } }
 
-// tools/call — next page using an opaque cursor
+// tools/call â€” next page using an opaque cursor
 { "name": "ListResources", "arguments": { "state": "failed", "limit": 50, "cursor": "djE6NTA" } }
 
-// tools/call — newest 20 tracker samples
+// tools/call â€” newest 20 tracker samples
 { "name": "GetTrackerHistory", "arguments": { "samples": 20 } }
 
 // tools/call
@@ -340,11 +375,33 @@ All tools (except `Screenshot`) accept a `cancellationToken`. `RunCode`, `StartR
   "code": "(function() return toJSON({ players = #getElementsByType('player'), fps = getServerFPS and getServerFPS() }) end)()"
 } }
 
-// tools/call — focus the game window, wait 300 ms, then capture
+// tools/call â€” focus the game window, wait 300 ms, then capture
 { "name": "Screenshot", "arguments": { "focus": true, "delayMs": 300 } }
 
-// tools/call — capture without stealing focus (window must be visible)
+// tools/call â€” capture without stealing focus (window must be visible)
 { "name": "Screenshot", "arguments": { "focus": false } }
+// tools/call â€” wait up to 10 s for a resource error
+{ "name": "WaitForLog", "arguments": {
+  "pattern": "ERROR:.*jfm_jefferson_pve",
+  "timeoutMs": 10000,
+  "mode": "regex",
+  "source": "auto"
+} }
+
+// tools/call â€” summarize recent resource errors
+{ "name": "GetResourceErrors", "arguments": { "name": "jfm_jefferson_pve", "lines": 30 } }
+
+// tools/call â€” validate, then restart only if the Lua compiles
+{ "name": "ValidateResource", "arguments": { "name": "jfm_jefferson_pve" } }
+{ "name": "RestartResourceSafe", "arguments": { "name": "jfm_jefferson_pve", "rollbackOnFailure": true } }
+
+// tools/call â€” round and dimension telemetry
+{ "name": "GetRoundState", "arguments": { "roundId": 3 } }
+{ "name": "GetDimensionPlayers", "arguments": { "dimension": 1003 } }
+{ "name": "GetTrackerEventsFiltered", "arguments": { "player": "SuperSonic", "eventType": "damage", "limit": 25 } }
+
+// tools/call â€” read-only ACL membership
+{ "name": "GetACLInfo", "arguments": { "subject": "resource.debugCompanion" } }
 ```
 
 Example `GetServerStatus` `structuredContent`:
@@ -424,6 +481,9 @@ The PNG is still written to `%TEMP%\opencode\mta-mcp-shot.png` and the text bloc
 - Treat `apiKey` as a password. It lives only in `appsettings.local.json` (git-ignored) and is sent only to `serverHost`. It is not included in MCP error messages, and `GetServerLog` redacts it if it appears in `server.log`.
 - `RunCode` and the resource start/stop/restart tools can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately.
 - `RunClientCode` executes Lua on a player's actual game client, and `SendKey` injects ped controls. Both can disrupt that player's session and are intended for a trusted developer test server with consenting players. `ClickUI` is intentionally unavailable rather than faking GUI input.
+- `RunCode`, `RestartResource`, `StartResource`, `StopResource` and `RestartResourceSafe` can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately. `RestartResourceSafe` validates Lua first but cannot prevent runtime errors; its rollback restores running/stopped state only.
+- `ValidateResource` sends local `.lua` source to the server's `loadstring()` in compile-only mode. The source is not executed, but the content crosses the same local HTTP channel as `RunCode`.
+- `GetConnectionDiagnostics` reports whether an API key is configured, its default/short/medium/long bucket, and validity. It never returns the key value.
 - These debug endpoints are developer tools: anyone who can reach port `22005` with the key can execute Lua. Keep both ports on localhost/firewalled interfaces and rotate the key if exposed.
 - Screenshots capture the game client window and are written to `%TEMP%\opencode`; they may contain player names or chat. Treat them as sensitive.
 - `publish/`, `bin/`, `obj/`, `mcp.log`, and `appsettings.local.json` are intentionally excluded from git.
@@ -439,9 +499,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1 -IncludeScreen
 
 Useful switches:
 
-- `-McpUrl http://localhost:5277/` – endpoint to test.
-- `-IncludeScreenshot` – also capture the game window (requires MTA running).
-- `-SkipServerLog` – skip `GetServerLog` on machines without `serverLogPath` configured.
+- `-McpUrl http://localhost:5277/` â€“ endpoint to test.
+- `-IncludeScreenshot` â€“ also capture the game window (requires MTA running).
+- `-SkipServerLog` â€“ skip `GetServerLog` on machines without `serverLogPath` configured.
 
 The script exits non-zero if any checked tool fails.
 
@@ -473,6 +533,12 @@ Without `-Player` no client is touched. The unknown-player checks still exercise
 | Screenshot says the window is minimized | Use the default `focus: true` (restores the window) or restore the game manually before calling with `focus: false`. |
 | Screenshot warns the image is uniformly dark | The game is still loading, on a fade, or minimized. Focus the window, wait for the main menu, and retry. |
 | Screenshot returns a blank image | `PrintWindow` was blocked by the GPU driver and the window was not in the foreground. Retry with `focus: true`; if it persists, run the MCP in the same interactive desktop session as the game. |
+| `ValidateResource` returns `available: false` | `serverLogPath` is empty/wrong, or the resource is not under `<deathmatch>/resources/<name>`. It requires the real `.../mods/deathmatch/logs/server.log` path so it can derive the resources directory. |
+| `ValidateResource` returns `valid: false` with `skippedCount` | A file exceeded 256 KiB, the total exceeded 2 MiB, or more than 200 files were present. Validation is conservative: skipped files block `RestartResourceSafe`. |
+| `RestartResourceSafe` blocks at `stage: "validate"` | Fix the reported syntax/meta errors first, or run `ValidateResource` for the full per-file list. Runtime errors cannot be found by static validation. |
+| Round tools return `available: false` | `jfm_jefferson_pve` is not installed/running. Round data is observable element data only; internal round objects are intentionally not exposed. |
+| `GetACLInfo` says the ACL API is unavailable | The `debugCompanion` resource's ACL lacks the ACL functions (or the server is older). Read-only ACL inspection still requires the HTTP connection to work. |
+| Screenshot says no MTA window | Start MTA:SA and make sure the window title matches `gta_sa`/`MTA: San Andreas`; run the MCP in the same desktop session (not a service). |
 | MCP not listening on 5277 | Check `mcp.log`. Kill the old process on 5277 before starting a new one. |
 | MTA returns HTTP connection errors | MTA's HTTP server does not accept chunked request bodies; this client sends buffered `StringContent` with `Content-Length` and HTTP/1.1. Keep those settings. |
 

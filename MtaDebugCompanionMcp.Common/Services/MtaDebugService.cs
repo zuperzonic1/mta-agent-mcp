@@ -461,6 +461,19 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
         }
     }
 
+    public async Task<string> QueryJsonAsync(
+        string lua,
+        CancellationToken cancellationToken = default)
+    {
+        var outcome = await QueryPayloadAsync(lua, cancellationToken);
+        if (outcome.Payload is { } payload)
+        {
+            return payload.GetRawText();
+        }
+
+        return outcome.Raw ?? "null";
+    }
+
     private async Task<RawQueryOutcome> QueryPayloadAsync(
         string lua,
         CancellationToken cancellationToken)
@@ -1077,7 +1090,7 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client)
             """;
     }
 
-    private static string LuaQuote(string value)
+    public static string LuaQuote(string value)
     {
         var builder = new StringBuilder(value.Length + 2);
         builder.Append('"');
