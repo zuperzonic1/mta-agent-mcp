@@ -45,12 +45,29 @@ public sealed class ToolPermissionPolicy
             ["GetElementData"] = ToolScope.Read,
             ["GetRecentChat"] = ToolScope.Read,
             ["GetCommandOutput"] = ToolScope.Read,
+            ["WaitForLog"] = ToolScope.Read,
+            ["GetResourceErrors"] = ToolScope.Read,
+            ["GetConnectionDiagnostics"] = ToolScope.Read,
+            ["ValidateResource"] = ToolScope.Read,
+            ["GetACLInfo"] = ToolScope.Read,
+            ["GetRoundState"] = ToolScope.Read,
+            ["GetRoundPlayers"] = ToolScope.Read,
+            ["GetDimensionPlayers"] = ToolScope.Read,
+            ["GetTrackerEventsFiltered"] = ToolScope.Read,
+            ["GetAgentContext"] = ToolScope.Read,
+            ["WaitForPlayer"] = ToolScope.Read,
+            ["WaitForResourceState"] = ToolScope.Read,
+            ["GetClientState"] = ToolScope.Read,
+            ["ClickUI"] = ToolScope.Read,
 
             // Mutating operations.
             ["StartResource"] = ToolScope.Write,
             ["RunCode"] = ToolScope.Admin,
             ["RestartResource"] = ToolScope.Admin,
             ["StopResource"] = ToolScope.Admin,
+            ["RestartResourceSafe"] = ToolScope.Admin,
+            ["RunClientCode"] = ToolScope.Admin,
+            ["SendKey"] = ToolScope.Admin,
 
             // Sensitive operational data.
             ["GetAuditLog"] = ToolScope.Admin,
@@ -62,6 +79,7 @@ public sealed class ToolPermissionPolicy
             "RunCode",
             "RestartResource",
             "StopResource",
+            "RestartResourceSafe",
         };
 
     private readonly MtaDebugCompanionOptions _options;

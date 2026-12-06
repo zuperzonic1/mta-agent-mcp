@@ -236,6 +236,18 @@ Cursors are opaque base64url values; do not parse them. They encode an offset (`
 
 New tools carry MCP annotations. Read-only diagnostics and telemetry use `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `RestartResourceSafe` is marked non-read-only, destructive and non-idempotent. `RunCode` and the original resource controls remain unannotated for compatibility, so clients should not assume they are safe.
 
+### Agent workflow
+
+These tools reduce the number of calls an agent needs before it can act. All three are read-only and never change server state.
+
+| Tool | Arguments | Description |
+| --- | --- | --- |
+| `GetAgentContext` | `roundId` (optional), `errorLimit` (default 10, 1–50), `playerLimit` (default 25, 1–100), `includeRound` (default true) | One-call snapshot: server status, compact online players, optional round state, recent error/warning log entries, failed resources, an `attention` list of actionable findings, and `warnings` for sections that could not be read. Start here instead of calling `GetServerStatus`, `ListPlayers`, `GetLogs` and `ListResources` separately. `ok` is false only when the MCP cannot reach the MTA server; a failed section leaves the rest of the snapshot usable. |
+| `WaitForPlayer` | `player`, `state` (`online` default, or `offline`), `dimension` (optional, online only), `timeoutMs` (default 10000, 0–60000), `pollIntervalMs` (default 500, 100–5000) | Wait until a player is online or offline. `player` accepts an exact name or a unique case-insensitive fragment; an ambiguous fragment returns the candidate names immediately. A clean timeout is not an error, so the agent can continue. |
+| `WaitForResourceState` | `name`, `state` (`running` default, `loaded`, `stopped`, `failed`, `missing`), `timeoutMs` (default 10000, 0–60000), `pollIntervalMs` (default 500, 100–5000) | Wait for a resource to reach a state, for example after `StartResource`/`RestartResource` or a script redeploy. Returns the observed state, `found`, `loadFailureReason` and wait statistics. |
+
+Both wait tools return JSON such as `{ "matched": true, "timedOut": false, "waitedMs": 320, "polls": 2 }`. Use `timeoutMs: 0` for a single check.
+
 ### Server and logs
 
 | Tool | Arguments | Description |
@@ -273,7 +285,7 @@ Resource operations pre-check the resource and report `beforeState -> afterState
 | Tool | Arguments | Description |
 | --- | --- | --- |
 | `ValidateResource` | `name` | Locates the resource under the `resources` directory derived from `serverLogPath`, reads `meta.xml`, and compile-checks every referenced script plus unreferenced `.lua` files using MTA's `loadstring()` in compile-only mode. Returns `valid`, check counts and per-file syntax errors. Limits: 200 files, 256 KiB/file, 2 MiB total; a skipped file makes `valid: false`. |
-| `RestartResourceSafe` | `name`, `rollbackOnFailure` (default false) | Validates first and refuses to restart when any Lua file fails to compile. Then restarts, waits ~1.4 s, and reports before/after state, `getResourceLoadFailureReason`, and errors/warnings logged since the restart. With `rollbackOnFailure: true`, a failed restart best-effort restores the previous running/stopped state (not file contents). |
+| `RestartResourceSafe` | `name`, `rollbackOnFailure` (default false), `confirm` (required by default) | Validates first and refuses to restart when any Lua file fails to compile. Then restarts, waits ~1.4 s, and reports before/after state, `getResourceLoadFailureReason`, and errors/warnings logged since the restart. With `rollbackOnFailure: true`, a failed restart best-effort restores the previous running/stopped state (not file contents). Like the other destructive tools it needs `confirm: true` unless `requireConfirmation` is disabled. |
 | `GetACLInfo` | `subject` (optional) | Read-only ACL snapshot. With no subject: every ACL with rights, every group with objects and ACLs. With `group.Admin` or `Admin`: group members/ACLs/rights. With `user.<account>` or `resource.<name>`: group memberships and effective rights (union of attached ACLs). No ACL changes are made. |
 
 Validation sends Lua source to the server's `loadstring()` and never executes it. It needs `serverLogPath` set to the real `.../mods/deathmatch/logs/server.log`; otherwise it returns `available: false` with a reason. Static validation cannot catch runtime errors, so always inspect the restart result and `load`/`errors` fields.
@@ -346,9 +358,11 @@ Structured tools advertise standard MCP tool annotations so clients can decide w
 | Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 | --- | --- | --- | --- | --- |
 | `GetServerStatus`, `GetServerLog`, `GetLogs`, `ListResources`, `GetResourceInfo`, `ListPlayers`, `GetPlayerInfo`, `GetTrackerSnapshot`, `GetTrackerHistory`, `GetTrackerEvents` | `true` | `false` | `true` | `false` |
+| `GetAgentContext`, `WaitForPlayer`, `WaitForResourceState` | `true` | `false` | `true` | `false` |
 | `RunCode` | `false` | `true` | `false` | `true` |
 | `StartResource` | `false` | `false` | `true` | `false` |
 | `RestartResource`, `StopResource` | `false` | `true` | `true` | `false` |
+| `RestartResourceSafe` | `false` | `true` | `false` | `false` |
 
 All tools (except `Screenshot`) accept a `cancellationToken`. `RunCode`, `StartResource`, `RestartResource`, and `StopResource` additionally accept an MCP progress reporter and emit start/finish progress values when the client supplies a progress token.
 
@@ -393,12 +407,19 @@ All tools (except `Screenshot`) accept a `cancellationToken`. `RunCode`, `StartR
 
 // tools/call â€” validate, then restart only if the Lua compiles
 { "name": "ValidateResource", "arguments": { "name": "jfm_jefferson_pve" } }
-{ "name": "RestartResourceSafe", "arguments": { "name": "jfm_jefferson_pve", "rollbackOnFailure": true } }
+{ "name": "RestartResourceSafe", "arguments": { "name": "jfm_jefferson_pve", "rollbackOnFailure": true, "confirm": true } }
 
 // tools/call â€” round and dimension telemetry
 { "name": "GetRoundState", "arguments": { "roundId": 3 } }
 { "name": "GetDimensionPlayers", "arguments": { "dimension": 1003 } }
 { "name": "GetTrackerEventsFiltered", "arguments": { "player": "SuperSonic", "eventType": "damage", "limit": 25 } }
+
+// tools/call - one situational snapshot before acting
+{ "name": "GetAgentContext", "arguments": { "roundId": 3, "errorLimit": 5, "playerLimit": 10 } }
+
+// tools/call - wait for the player, then for the restarted resource
+{ "name": "WaitForPlayer", "arguments": { "player": "SuperSonic", "timeoutMs": 15000 } }
+{ "name": "WaitForResourceState", "arguments": { "name": "jfm_jefferson_pve", "state": "running", "timeoutMs": 5000 } }
 
 // tools/call â€” read-only ACL membership
 { "name": "GetACLInfo", "arguments": { "subject": "resource.debugCompanion" } }
@@ -481,7 +502,7 @@ The PNG is still written to `%TEMP%\opencode\mta-mcp-shot.png` and the text bloc
 - Treat `apiKey` as a password. It lives only in `appsettings.local.json` (git-ignored) and is sent only to `serverHost`. It is not included in MCP error messages, and `GetServerLog` redacts it if it appears in `server.log`.
 - `RunCode` and the resource start/stop/restart tools can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately.
 - `RunClientCode` executes Lua on a player's actual game client, and `SendKey` injects ped controls. Both can disrupt that player's session and are intended for a trusted developer test server with consenting players. `ClickUI` is intentionally unavailable rather than faking GUI input.
-- `RunCode`, `RestartResource`, `StartResource`, `StopResource` and `RestartResourceSafe` can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately. `RestartResourceSafe` validates Lua first but cannot prevent runtime errors; its rollback restores running/stopped state only.
+- `RunCode`, `RestartResource`, `StartResource`, `StopResource` and `RestartResourceSafe` can change server state. Prefer read-only tools when diagnosing; use `RunCode` deliberately. `RestartResourceSafe` validates Lua first but cannot prevent runtime errors; its rollback restores running/stopped state only. It is confirmation-gated like the other destructive tools.
 - `ValidateResource` sends local `.lua` source to the server's `loadstring()` in compile-only mode. The source is not executed, but the content crosses the same local HTTP channel as `RunCode`.
 - `GetConnectionDiagnostics` reports whether an API key is configured, its default/short/medium/long bucket, and validity. It never returns the key value.
 - These debug endpoints are developer tools: anyone who can reach port `22005` with the key can execute Lua. Keep both ports on localhost/firewalled interfaces and rotate the key if exposed.
@@ -496,7 +517,7 @@ The MCP applies a tool-security filter before every call. Configuration is read 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `readOnly` | `false` | Hide/reject every mutating tool; inspection tools remain. |
-| `requireConfirmation` | `true` | Require `confirm: true` (or `confirmToken: "confirm"`) for `RunCode`, `RestartResource`, `StopResource`, and other destructive tools. |
+| `requireConfirmation` | `true` | Require `confirm: true` (or `confirmToken: "confirm"`) for `RunCode`, `RestartResource`, `StopResource`, `RestartResourceSafe`, and other destructive tools. |
 | `toolPermissions` | empty | Per-tool scopes, e.g. `RunCode=disabled;Screenshot=disabled`. Can only restrict, never elevate. |
 | `auditLogPath` | `logs/mcp-audit.jsonl` | Append-only JSONL audit log (relative to the executable). |
 | `auditLogDisabled` | `false` | Disable audit logging. |
@@ -506,10 +527,12 @@ Scopes:
 
 | Scope | Tools |
 | --- | --- |
-| `read` | status, logs, players, tracker, diagnostics, screenshots, element inspection, chat/command output, `GetMcpHealth`, `GetServerMetrics` |
+| `read` | status, logs, players, tracker, round telemetry, diagnostics, screenshots, element inspection, chat/command output, resource validation/ACL, agent workflow (`GetAgentContext`, `WaitForPlayer`, `WaitForResourceState`), `GetClientState`, `ClickUI`, `GetMcpHealth`, `GetServerMetrics` |
 | `write` | `StartResource` |
-| `admin` | `RunCode`, `RestartResource`, `StopResource`, `GetAuditLog` |
+| `admin` | `RunCode`, `RestartResource`, `StopResource`, `RestartResourceSafe`, `RunClientCode`, `SendKey`, `GetAuditLog` |
 | `disabled` | not listed and rejected |
+
+Every tool has an explicit built-in scope. Unknown names default to admin (and are therefore unavailable in read-only mode), so new tools must be registered in `ToolPermissionPolicy`.
 
 Read-only mode (`"readOnly": true` or `MTA_MCP_readOnly=true`) forces all write/admin tools to `disabled`, even if `toolPermissions` tries to grant them. `GetMcpHealth` reports the effective permission matrix and configuration warnings.
 
@@ -519,7 +542,7 @@ Every call is written to the audit log with timestamp, tool, scope, outcome, dur
 
 ## Smoke test
 
-`scripts/smoke-test.ps1` starts a fresh stateless session, calls `tools/list`, and exercises every read-only tool (optionally including `Screenshot`). It checks for JSON-RPC errors and tool-level `Error:` responses; with `-IncludeScreenshot` it also verifies that the result contains a PNG image content block and matching text metadata.
+`scripts/smoke-test.ps1` starts a fresh stateless session, calls `tools/list`, and exercises every read-only tool (optionally including `Screenshot`). It checks for JSON-RPC errors and tool-level `Error:` responses; with `-IncludeScreenshot` it also verifies that the result contains a PNG image content block and matching text metadata. The agent workflow tools are covered too: `GetAgentContext` (without round telemetry), `WaitForPlayer` with a deliberately missing name, and `WaitForResourceState` for `debugCompanion`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
