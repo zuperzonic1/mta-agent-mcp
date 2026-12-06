@@ -68,13 +68,13 @@ public class ToolMetadataTests
     }
 
     [Fact]
-    public void Screenshot_remains_a_text_tool()
+    public void Screenshot_returns_image_content()
     {
         var attribute = Tools()["Screenshot"].Attribute;
 
         Assert.False(attribute.UseStructuredContent);
         Assert.Null(attribute.OutputSchemaType);
-        Assert.Equal(typeof(Task<string>), Tools()["Screenshot"].Method.ReturnType);
+        Assert.Equal(typeof(Task<CallToolResult>), Tools()["Screenshot"].Method.ReturnType);
     }
 
     [Fact]
