@@ -24,6 +24,7 @@ public static class MtaDebugCompanionMcpServiceCollectionExtensions
         });
 
         services.AddTransient<MtaDebugService>();
+        services.AddTransient<MtaClientDebugService>();
         services.AddSingleton<ServerLogReader>();
         services.AddSingleton<ScreenshotService>();
 

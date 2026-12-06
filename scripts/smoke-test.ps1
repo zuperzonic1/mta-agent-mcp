@@ -128,6 +128,7 @@ try {
         'StartResource', 'RestartResource', 'StopResource',
         'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
+        'RunClientCode', 'GetClientState', 'SendKey', 'ClickUI',
         'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents'
     )
 
