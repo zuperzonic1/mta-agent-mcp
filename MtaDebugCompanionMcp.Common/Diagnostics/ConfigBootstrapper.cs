@@ -172,7 +172,7 @@ public sealed partial class ConfigBootstrapper(
             warnings.Add($"server.log was not found at {logPath}.");
         }
 
-        var apiKey = resourcePath is null ? null : ReadApiKey(Path.Combine(resourcePath, "meta.xml"), warnings);
+        var apiKey = resourcePath is null ? null : ReadApiKeyFromResource(resourcePath, warnings);
         var httpPort = ReadHttpPort(root, warnings);
 
         return new DetectionResult(
@@ -182,6 +182,22 @@ public sealed partial class ConfigBootstrapper(
             HttpPort: httpPort,
             ApiKey: apiKey,
             Warnings: warnings);
+    }
+
+    private static string? ReadApiKeyFromResource(string resourcePath, List<string> warnings)
+    {
+        // MTA stores values written with set("@apiKey", ...) in settings.xml.
+        var settingsPath = Path.Combine(resourcePath, "settings.xml");
+        if (File.Exists(settingsPath))
+        {
+            var key = ReadApiKey(settingsPath, warnings, "settings.xml");
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                return key;
+            }
+        }
+
+        return ReadApiKey(Path.Combine(resourcePath, "meta.xml"), warnings, "meta.xml");
     }
 
     private static string? ReadApiKeyFromKnownResource(IEnumerable<string> candidates, List<string> warnings)
@@ -197,7 +213,7 @@ public sealed partial class ConfigBootstrapper(
             var resource = FindDebugCompanionResource(root);
             if (resource is not null)
             {
-                return ReadApiKey(Path.Combine(resource, "meta.xml"), warnings);
+                return ReadApiKeyFromResource(resource, warnings);
             }
         }
 
@@ -298,13 +314,13 @@ public sealed partial class ConfigBootstrapper(
         }
     }
 
-    private static string? ReadApiKey(string metaPath, List<string> warnings)
+    private static string? ReadApiKey(string metaPath, List<string> warnings, string label = "meta.xml")
     {
         try
         {
             if (!File.Exists(metaPath))
             {
-                warnings.Add($"debugCompanion meta.xml was not found at {metaPath}.");
+                warnings.Add($"debugCompanion {label} was not found at {metaPath}.");
                 return null;
             }
 
@@ -321,7 +337,7 @@ public sealed partial class ConfigBootstrapper(
                 var value = (string?)setting.Attribute("value") ?? setting.Value.Trim();
                 if (string.IsNullOrWhiteSpace(value))
                 {
-                    warnings.Add("debugCompanion meta.xml has an empty apiKey setting.");
+                    warnings.Add($"debugCompanion {label} has an empty apiKey setting.");
                     return null;
                 }
 
@@ -333,7 +349,7 @@ public sealed partial class ConfigBootstrapper(
                 return value;
             }
 
-            warnings.Add("No apiKey setting was found in debugCompanion meta.xml.");
+            warnings.Add($"No apiKey setting was found in debugCompanion {label}.");
             return null;
         }
         catch (Exception exception)

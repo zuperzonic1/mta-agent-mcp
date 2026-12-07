@@ -8,10 +8,10 @@
 A local **Model Context Protocol (MCP)** server for AI-assisted development on a
 running **Multi Theft Auto: San Andreas** server.
 
-It exposes server status, resources, players, live telemetry, log watching,
-round state, syntax validation, safe resource restarts, ACL diagnostics,
-screenshots, server-side Lua, client-side debugging, resource file inspection,
-and aggregate agent-context tools over one Streamable HTTP endpoint.
+It exposes server status, resources, players, log watching, syntax validation,
+safe resource restarts, ACL diagnostics, screenshots, server-side Lua,
+client-side debugging, GUI-tree inspection, resource file inspection, and
+aggregate agent-context tools over one Streamable HTTP endpoint.
 
 The server talks to a small Lua resource (`debugCompanion`) through MTA's built-in
 HTTP interface. No database, game plugin, or second game client is required.
@@ -23,8 +23,8 @@ HTTP interface. No database, game plugin, or second game client is required.
 
 ## Features
 
-- **One-call context.** `GetAgentContext` returns server, player, resource, log,
-  and optional round state with an actionable attention list.
+- **One-call context.** `GetAgentContext` returns server, players, failed
+  resources, and recent errors with an actionable attention list.
 - **Reliable waits.** Wait for players, resource states, or log lines instead of
   guessing with sleeps.
 - **Real screenshots.** Capture the MTA window as an MCP image content block.
@@ -33,7 +33,7 @@ HTTP interface. No database, game plugin, or second game client is required.
 - **Resource source access.** List, read, and search files inside a deployed MTA
   resource with path-traversal protection.
 - **Client debugging.** Run Lua in one player's client, inspect client state,
-  send controls, and click GUI elements.
+  send controls, and inspect any MTA GUI tree (positions, visibility, clipping).
 - **Structured results.** Typed output schemas, pagination cursors, and MCP
   annotations for read-only/destructive/idempotent behavior.
 - **Security controls.** Read-only mode, per-tool scopes, destructive-call
@@ -269,6 +269,14 @@ Use `GetAgentContext` first. It usually replaces `GetServerStatus`, `ListPlayers
 
 See [`SECURITY.md`](SECURITY.md) for reporting and deployment guidance.
 
+## Agent skill
+
+[`skills/mta-agent-mcp/SKILL.md`](skills/mta-agent-mcp/SKILL.md) is a portable
+agent skill that teaches an AI client how to use the server safely and
+effectively: first calls, resource/player/GUI workflows, the tool map, Lua
+patterns, and common pitfalls. Copy the `skills/mta-agent-mcp` directory into
+your client's skill folder, or point the client at it directly.
+
 ## Development
 
 ```powershell
@@ -293,7 +301,8 @@ MtaDebugCompanionMcp.Http/     Streamable HTTP host (port 5277)
 MtaDebugCompanionMcp.Tests/    xUnit tests
 MtaWikiMcp.*/                  separate MTA Wiki MCP projects
 Resources/debugCompanion/      Lua resource and client bridge
-scripts/                       smoke and client tests
+scripts/                       smoke, publish, and client tests
+skills/mta-agent-mcp/          portable agent skill for this server
 ```
 
 ## Troubleshooting
@@ -313,6 +322,12 @@ This project is not affiliated with or endorsed by the Multi Theft Auto team.
 Multi Theft Auto and Grand Theft Auto are trademarks of their respective owners.
 Use it only on servers and clients you are authorized to test.
 
-## License
+## License and provenance
 
-[MIT](LICENSE)
+Original code in this repository is released under the [MIT License](LICENSE).
+See [`NOTICE.md`](NOTICE.md) for upstream provenance, MTA Wiki attribution, and
+the unresolved upstream license status. The repository is kept private until
+those rights are confirmed.
+
+Multi Theft Auto and Grand Theft Auto are trademarks of their respective owners.
+MTA Wiki content is used under its own terms; see the NOTICE for details.

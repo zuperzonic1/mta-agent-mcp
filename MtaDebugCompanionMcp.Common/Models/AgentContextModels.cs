@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using MtaDebugCompanionMcp.Common.Contracts;
 
@@ -21,7 +20,7 @@ public sealed record AgentContextServer
 
 /// <summary>
 /// One-call situational snapshot for an agent: server health, online players,
-/// optional round telemetry, recent errors and failed resources. Section failures
+/// recent errors and failed resources. Section failures
 /// are reported in <see cref="Warnings"/> instead of failing the whole snapshot.
 /// </summary>
 public sealed record AgentContextResult : ToolResult
@@ -30,7 +29,6 @@ public sealed record AgentContextResult : ToolResult
     [JsonPropertyName("server")] public AgentContextServer? Server { get; init; }
     [JsonPropertyName("playerCount")] public int? PlayerCount { get; init; }
     [JsonPropertyName("players")] public IReadOnlyList<PlayerSummary>? Players { get; init; }
-    [JsonPropertyName("round")] public JsonElement? Round { get; init; }
     [JsonPropertyName("recentErrors")] public IReadOnlyList<DebugLogEntry>? RecentErrors { get; init; }
     [JsonPropertyName("failedResources")] public IReadOnlyList<ResourceSummary>? FailedResources { get; init; }
 

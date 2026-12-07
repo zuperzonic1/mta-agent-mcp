@@ -1120,9 +1120,40 @@ public sealed class ResourceSafetyService(
 
     private static bool IsWithinRoot(string candidate, string root)
     {
-        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var normalizedCandidate = candidate.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return normalizedCandidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var resolvedRoot = ResolveRealPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var resolvedCandidate = ResolveRealPath(candidate).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return string.Equals(resolvedCandidate, resolvedRoot, StringComparison.OrdinalIgnoreCase) ||
+                   resolvedCandidate.StartsWith(resolvedRoot, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ResolveRealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+
+        if (File.Exists(full))
+        {
+            var link = new FileInfo(full).ResolveLinkTarget(returnFinalTarget: true);
+            return link is null ? full : Path.GetFullPath(link.FullName);
+        }
+
+        var directory = Directory.Exists(full) ? full : Path.GetDirectoryName(full);
+        if (directory is not null)
+        {
+            var link = new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true);
+            if (link is not null)
+            {
+                return Path.GetFullPath(Path.Combine(link.FullName, Path.GetFileName(full)));
+            }
+        }
+
+        return full;
     }
 
     private static int GetCount(JsonElement root, string property) =>

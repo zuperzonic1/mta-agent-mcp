@@ -1,12 +1,13 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Read-only smoke test for the MTA Agent MCP server.
+    Read-only-by-intent smoke test for the MTA Agent MCP server.
 
 .DESCRIPTION
     Performs an MCP initialize/tools/list handshake, verifies the expected tool
-    names, then calls every read-only tool. It never starts, stops or restarts a
-    resource and never sends mutating Lua.
+    names, then calls every read-only tool. It does not start, stop or restart a
+    resource and only sends non-mutating Lua expressions (for example
+    getServerName()).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
