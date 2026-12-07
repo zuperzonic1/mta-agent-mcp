@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using MtaDebugCompanionMcp.Common.Services;
 using Xunit;
 
@@ -57,7 +57,7 @@ public class AgentWorkflowTests
     private static AgentWorkflowService Workflow(Func<HttpRequestMessage, string> respond)
     {
         var debug = ServiceTestHarness.Service(respond);
-        return new AgentWorkflowService(debug, new RoundTelemetryService(debug));
+        return new AgentWorkflowService(debug);
     }
 
     private static AgentWorkflowService HappyPathWorkflow()
@@ -80,11 +80,6 @@ public class AgentWorkflowTests
                 return ServiceTestHarness.RunPayload(PlayersJson);
             }
 
-            if (body.Contains("jfm_jefferson_pve", StringComparison.Ordinal))
-            {
-                return ServiceTestHarness.RunPayload(RoundJson);
-            }
-
             if (body.Contains("(function(filter)", StringComparison.Ordinal))
             {
                 return ServiceTestHarness.RunPayload(FailedResourcesJson);
@@ -95,9 +90,9 @@ public class AgentWorkflowTests
     }
 
     [Fact]
-    public async Task GetAgentContext_aggregates_server_players_round_errors_and_resources()
+    public async Task GetAgentContext_aggregates_server_players_errors_and_resources()
     {
-        var result = await HappyPathWorkflow().GetAgentContextAsync(roundId: 3);
+        var result = await HappyPathWorkflow().GetAgentContextAsync();
 
         Assert.True(result.Ok);
         Assert.Null(result.ErrorCode);
@@ -109,8 +104,6 @@ public class AgentWorkflowTests
         Assert.Equal("ERROR: boom", result.RecentErrors[0].Message);
         Assert.Single(result.FailedResources!);
         Assert.Equal("broken_resource", result.FailedResources![0].Name);
-        Assert.NotNull(result.Round);
-        Assert.Equal(3, result.Round!.Value.GetProperty("roundId").GetInt32());
         Assert.Contains(result.Attention!, item => item.Contains("broken_resource", StringComparison.Ordinal));
         Assert.Contains(result.Attention!, item => item.Contains("recent error", StringComparison.Ordinal));
         Assert.Empty(result.Warnings!);
@@ -142,17 +135,16 @@ public class AgentWorkflowTests
                 return ServiceTestHarness.RunPayload("""{ "count": 0, "totalCount": 0, "available": 10, "resources": [] }""");
             }
 
-            throw new InvalidOperationException("Unexpected round query when includeRound is false.");
+            throw new InvalidOperationException("Unexpected query.");
         });
 
-        var result = await workflow.GetAgentContextAsync(includeRound: false);
+        var result = await workflow.GetAgentContextAsync();
 
         Assert.False(result.Ok);
         Assert.Equal("server_error", result.ErrorCode);
         Assert.Null(result.Server);
         Assert.Equal(2, result.PlayerCount);
         Assert.Contains(result.Warnings!, warning => warning.StartsWith("server status:", StringComparison.Ordinal));
-        Assert.Null(result.Round);
     }
 
     [Fact]

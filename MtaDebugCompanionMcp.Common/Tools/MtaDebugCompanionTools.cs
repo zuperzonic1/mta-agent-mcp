@@ -139,6 +139,7 @@ public class MtaDebugCompanionTools(
         """)]
     public async Task<CallToolResult> RunCode(
         string? code = null,
+        bool confirm = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -210,6 +211,7 @@ public class MtaDebugCompanionTools(
     [Description("Start a resource by name. Reports before/after state and is a no-op when it is already running. Cancellation and progress notifications are supported.")]
     public async Task<CallToolResult> StartResource(
         string? name = null,
+        bool confirm = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -231,6 +233,7 @@ public class MtaDebugCompanionTools(
     [Description("Restart a resource by name. Use after editing its scripts; check GetLogs for errors. Cancellation and progress notifications are supported.")]
     public async Task<CallToolResult> RestartResource(
         string? name = null,
+        bool confirm = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -252,6 +255,7 @@ public class MtaDebugCompanionTools(
     [Description("Stop a running resource by name. Reports before/after state. Cancellation and progress notifications are supported.")]
     public async Task<CallToolResult> StopResource(
         string? name = null,
+        bool confirm = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -294,54 +298,6 @@ public class MtaDebugCompanionTools(
         CancellationToken cancellationToken = default) =>
         TextResult(debug.GetPlayerInfoAsync(player, cancellationToken));
 
-    // ------------------------------------------------------------- tracker
-
-    [McpServerTool(
-        Name = nameof(GetTrackerSnapshot),
-        IconSource = MtaLogoUrl,
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true,
-        OutputSchemaType = typeof(TrackerSnapshotResult))]
-    [Description("Get the dev_tracker live snapshot: per-player telemetry (position, vehicle, weapon, client FPS/camera) plus the last 100 tracked events.")]
-    public Task<CallToolResult> GetTrackerSnapshot(CancellationToken cancellationToken = default) =>
-        TextResult(debug.GetTrackerSnapshotAsync(cancellationToken));
-
-    [McpServerTool(
-        Name = nameof(GetTrackerHistory),
-        IconSource = MtaLogoUrl,
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true,
-        OutputSchemaType = typeof(TrackerHistoryResult))]
-    [Description("Get recent dev_tracker history samples (2-second interval, newest last). 'samples' is the page size (default 20, 1-900); omit the cursor for the newest page or use page.prevCursor/nextCursor.")]
-    public Task<CallToolResult> GetTrackerHistory(
-        int samples = MtaDebugService.DefaultTrackerSamples,
-        string? cursor = null,
-        CancellationToken cancellationToken = default) =>
-        TextResult(debug.GetTrackerHistoryAsync(samples, cursor, cancellationToken));
-
-    [McpServerTool(
-        Name = nameof(GetTrackerEvents),
-        IconSource = MtaLogoUrl,
-        ReadOnly = true,
-        Destructive = false,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true,
-        OutputSchemaType = typeof(TrackerEventsResult))]
-    [Description("Get tracked gameplay events (join, quit, chat, command, damage, spawn, vehicleEnter/Exit, weaponSwitch, pickupHit, markerHit, click, login, logout, elementData). Optionally filter by event type. 'count' is the page size (default 50, 1-500); omit the cursor for the newest page or use page cursors.")]
-    public Task<CallToolResult> GetTrackerEvents(
-        int count = MtaDebugService.DefaultTrackerEvents,
-        string? eventType = null,
-        string? cursor = null,
-        CancellationToken cancellationToken = default) =>
-        TextResult(debug.GetTrackerEventsAsync(count, eventType, cursor, cancellationToken));
-
     // ------------------------------------------------------------- helpers
 
     private static async Task<CallToolResult> TextResult<T>(Task<T> pending) where T : ToolResult
@@ -363,3 +319,5 @@ public class MtaDebugCompanionTools(
             Message = message
         };
 }
+
+

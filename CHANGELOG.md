@@ -19,7 +19,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
-- README rewritten for public use and the full 43-tool catalog.
+- README rewritten for public use and the full 36-tool general catalog.
 - Build/test badges and Windows-first caveat documented.
 
 ## [0.1.0] - 2026-12-06

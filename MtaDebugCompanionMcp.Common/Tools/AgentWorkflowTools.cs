@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Contracts;
@@ -27,24 +27,20 @@ public class AgentWorkflowTools(AgentWorkflowService workflow)
         OutputSchemaType = typeof(AgentContextResult))]
     [Description("""
         One-call situational snapshot to start a debugging session: server status, online players (compact),
-        optional round telemetry, recent error/warning log entries and failed resources, plus an 'attention'
-        list of actionable findings. Section failures are reported in 'warnings' rather than failing the
-        whole snapshot; 'ok' is false only when the MCP cannot reach the MTA server. Prefer this over separate
-        GetServerStatus + ListPlayers + GetLogs + ListResources calls. roundId is optional (1000 + roundId is
-        the dimension). errorLimit (1..50) and playerLimit (1..100) bound the payload.
+        recent error/warning log entries and failed resources, plus an 'attention' list of actionable
+        findings. Section failures are reported in 'warnings' rather than failing the whole snapshot;
+        'ok' is false only when the MCP cannot reach the MTA server. Prefer this over separate
+        GetServerStatus + ListPlayers + GetLogs + ListResources calls. errorLimit (1..50) and
+        playerLimit (1..100) bound the payload. Works with any MTA resource.
         """)]
     public async Task<CallToolResult> GetAgentContext(
-        int? roundId = null,
         int errorLimit = 10,
         int playerLimit = 25,
-        bool includeRound = true,
         CancellationToken cancellationToken = default)
     {
         var result = await workflow.GetAgentContextAsync(
-            roundId,
             errorLimit,
             playerLimit,
-            includeRound,
             cancellationToken);
         return ToolResults.ToCallToolResult(result);
     }
@@ -95,3 +91,4 @@ public class AgentWorkflowTools(AgentWorkflowService workflow)
         workflow.WaitForResourceStateAsync(
             name, state, timeoutMs, pollIntervalMs, cancellationToken);
 }
+

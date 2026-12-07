@@ -1,37 +1,45 @@
-local apiKey
+﻿local apiKey
+
+local function isValidKey(key)
+    return type(key) == "string" and #key >= 16 and key ~= "default"
+end
 
 function verifyApiKey()
-    if not apiKey or not requestHeaders then
+    if not isValidKey(apiKey) or not requestHeaders then
         return false
     end
 
-    local header = requestHeaders["api-key"]
-
-    return header == apiKey
+    return requestHeaders["api-key"] == apiKey
 end
 
 function loadApiKey()
     local setting = get("@apiKey")
-    
-    if setting then
-        apiKey = setting
+    apiKey = setting
 
-        if apiKey == "default" then
-            outputServerLog("Default API key detected, you can change it with /generatekey")
-            addCommandHandler("generatekey", generateApiKey, false, false)
-        end
+    if not isValidKey(apiKey) then
+        apiKey = nil
+        outputServerLog("[debugCompanion] HTTP exports are disabled: set a real @apiKey (16+ chars) or run /generatekey as an admin.")
     end
+
+    addCommandHandler("generatekey", generateApiKey, true, false)
 end
 
-function generateApiKey()
-    local setting = get("@apiKey")
-    
-    if setting == "default" then
-        local key = generateRandomString(32)
-        set("@apiKey", key)
-        apiKey = key
+function generateApiKey(player)
+    if isValidKey(apiKey) then
+        if player then
+            outputChatBox("[debugCompanion] An API key is already configured.", player, 255, 200, 0)
+        end
+        return
+    end
 
-        outputServerLog("A new key was generated: " .. key)
+    local key = generateRandomString(32)
+    set("@apiKey", key)
+    apiKey = key
+
+    outputServerLog("[debugCompanion] A new API key was generated and saved to settings.xml.")
+    if player then
+        outputChatBox("[debugCompanion] API key: " .. key, player, 255, 255, 255)
+        outputChatBox("[debugCompanion] Copy it into the MCP serverHost apiKey setting.", player, 255, 255, 255)
     end
 end
 

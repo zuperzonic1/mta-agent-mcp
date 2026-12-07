@@ -9,7 +9,7 @@ using MtaDebugCompanionMcp.Common.Security;
 using MtaDebugCompanionMcp.Common.Tools;
 using MtaDebugCompanionMcp.Http.Security;
 
-const string ServerVersion = "2.0.0";
+const string ServerVersion = "0.1.0";
 
 var builder = WebApplication.CreateBuilder(args);
 

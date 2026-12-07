@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Services;
 
@@ -57,11 +57,6 @@ public class MtaInspectionTools(MtaDebugService debug)
         CancellationToken cancellationToken = default) =>
         debug.GetElementData(element, key, limit, offset, cancellationToken);
 
-    [McpServerTool(Name = nameof(GetRecentChat), IconSource = MtaLogoUrl, ReadOnly = true)]
-    [Description("Get recent chat events from the dev_tracker resource (newest last), optionally bounded by count (1-200). Requires dev_tracker to be running.")]
-    public Task<string> GetRecentChat(int count = 50, CancellationToken cancellationToken = default) =>
-        debug.GetRecentChat(count, cancellationToken);
-
     [McpServerTool(Name = nameof(GetCommandOutput), IconSource = MtaLogoUrl, ReadOnly = true)]
     [Description("""
         Get recent debug output and, when serverLogPath is configured, server.log lines. Filter with a
@@ -74,3 +69,4 @@ public class MtaInspectionTools(MtaDebugService debug)
         CancellationToken cancellationToken = default) =>
         debug.GetCommandOutput(command, lines, cancellationToken);
 }
+

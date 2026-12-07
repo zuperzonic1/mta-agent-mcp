@@ -44,6 +44,7 @@ public class ResourceSafetyTools(ResourceSafetyService safety)
         """)]
     public Task<string> RestartResourceSafe(
         string name,
+        bool confirm = false,
         bool rollbackOnFailure = false,
         CancellationToken cancellationToken = default) =>
         safety.RestartResourceSafeAsync(name, rollbackOnFailure, cancellationToken);

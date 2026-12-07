@@ -15,13 +15,6 @@ dotnet build .\MtaMcpServer.slnx -c Release
 dotnet test .\MtaDebugCompanionMcp.Tests -c Release
 ```
 
-If the solution build fails with `MSB3030` for `MtaWikiMcp.Stdio`, create an empty
-ignored file:
-
-```powershell
-New-Item .\MtaWikiMcp.Stdio\appsettings.local.json -ItemType File -Force
-```
-
 ## Pull requests
 
 - Keep changes focused and describe the user-visible behavior.

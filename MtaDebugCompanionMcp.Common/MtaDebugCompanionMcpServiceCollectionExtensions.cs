@@ -33,7 +33,6 @@ public static class MtaDebugCompanionMcpServiceCollectionExtensions
         services.AddSingleton<ScreenshotService>();
         services.AddTransient<LogWatcherService>();
         services.AddTransient<DiagnosticsService>();
-        services.AddTransient<RoundTelemetryService>();
         services.AddTransient<ResourceSafetyService>();
         services.AddTransient<AgentWorkflowService>();
 
@@ -48,3 +47,4 @@ public static class MtaDebugCompanionMcpServiceCollectionExtensions
         return services;
     }
 }
+

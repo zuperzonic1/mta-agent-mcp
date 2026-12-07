@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Services;
 
@@ -9,12 +9,12 @@ namespace MtaDebugCompanionMcp.Common.Tools;
 /// the client half of the debugCompanion resource.
 /// </summary>
 [McpServerToolType]
-[Description("Debug one connected MTA:SA player client: run client-side Lua, inspect UI/game state, and send guarded keyboard/ped controls. ClickUI is documented as unavailable because MTA has no safe synthetic mouse-click API.")]
+[Description("Debug one connected MTA:SA player client: run client-side Lua, inspect UI/game state, and send guarded keyboard/ped controls.")]
 public class MtaClientDebugTools(MtaClientDebugService clientDebug)
 {
     private const string MtaLogoUrl = "https://wiki.multitheftauto.com/images/thumb/5/58/Mtalogo.png/100px-Mtalogo.png";
 
-    [McpServerTool(Name = nameof(RunClientCode), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(RunClientCode), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("""
         Run arbitrary Lua on one online player's MTA client and return its result.
         The debugCompanion client script executes it and the MCP polls a correlated answer, so a loading or frozen client
@@ -22,10 +22,10 @@ public class MtaClientDebugTools(MtaClientDebugService clientDebug)
         (function() return toJSON({ player = getPlayerName(localPlayer) }) end)()
         Client code runs with that client's privileges and can change client/UI state.
         """)]
-    public Task<string> RunClientCode(string? player = null, string? code = null, int timeoutMs = 5000) =>
+    public Task<string> RunClientCode(string? player = null, string? code = null, int timeoutMs = 5000, bool confirm = false) =>
         clientDebug.RunClientCode(player, code, timeoutMs);
 
-    [McpServerTool(Name = nameof(GetClientState), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetClientState), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true)]
     [Description("""
         Get generic client-side state for one online player, useful for testing UI and gameplay:
         interior/dimension, position/rotation/velocity, health/armour, dead/ducked/onGround/moveState, downed element
@@ -34,22 +34,24 @@ public class MtaClientDebugTools(MtaClientDebugService clientDebug)
         """)]
     public Task<string> GetClientState(string? player = null) => clientDebug.GetClientState(player);
 
-    [McpServerTool(Name = nameof(SendKey), IconSource = MtaLogoUrl)]
+    [McpServerTool(Name = nameof(GetGuiTree), IconSource = MtaLogoUrl, ReadOnly = true, Destructive = false, Idempotent = true)]
+    [Description("""
+        Read the connected player's GUI tree as JSON: screen size and every visible MTA GUI element
+        with type, text, absolute position/size, visibility, enabled state, alpha, font and parent.
+        Use this to verify layouts, clipping and whether the right window is open. Set includeHidden=true
+        to include invisible elements. Read-only; does not click or change the client.
+        """)]
+    public Task<string> GetGuiTree(string? player = null, bool includeHidden = false) =>
+        clientDebug.GetGuiTree(player, includeHidden);
+
+    [McpServerTool(Name = nameof(SendKey), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("""
         Press and release one MTA ped control on a player's client as a guarded test helper. downMs defaults to 120 and
         is clamped to 1-5000; the client auto-releases the control and the tool waits for that release window.
         Shortcuts: w/up, s/down, a, d, space, shift, ctrl, mouse1, mouse2, q. Direct control names such as 'forwards',
         'jump' and 'fire' are also accepted. enter_exit and non-working radio controls are rejected.
         """)]
-    public Task<string> SendKey(string? player = null, string? key = null, int downMs = 120) =>
+    public Task<string> SendKey(string? player = null, string? key = null, int downMs = 120, bool confirm = false) =>
         clientDebug.SendKey(player, key, downMs);
-
-    [McpServerTool(Name = nameof(ClickUI), IconSource = MtaLogoUrl)]
-    [Description("""
-        Not available. MTA:SA has no safe client API to synthesize a mouse click at arbitrary screen coordinates; faking
-        onClientGUIClick would bypass input handling. This tool always returns an explanation with alternatives
-        (RunClientCode for a target handler/export, or SendKey for keyboard controls).
-        """)]
-    public Task<string> ClickUI(string? player = null, int screenX = 0, int screenY = 0) =>
-        Task.FromResult(MtaClientDebugService.ClickUI(player, screenX, screenY));
 }
+

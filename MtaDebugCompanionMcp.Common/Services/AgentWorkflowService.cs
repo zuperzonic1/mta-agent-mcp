@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using MtaDebugCompanionMcp.Common.Contracts;
@@ -11,17 +11,15 @@ namespace MtaDebugCompanionMcp.Common.Services;
 /// call and provide reliable wait/poll primitives. Everything here is read-only:
 /// it observes server state and never starts, stops or executes game code.
 /// </summary>
-public sealed class AgentWorkflowService(MtaDebugService debug, RoundTelemetryService roundTelemetry)
+public sealed class AgentWorkflowService(MtaDebugService debug)
 {
     private const int MaxWaitMs = 60_000;
     private const int MinPollMs = 100;
     private const int MaxPollMs = 5_000;
 
     public async Task<AgentContextResult> GetAgentContextAsync(
-        int? roundId = null,
         int errorLimit = 10,
         int playerLimit = 25,
-        bool includeRound = true,
         CancellationToken cancellationToken = default)
     {
         errorLimit = Math.Clamp(errorLimit, 1, 50);
@@ -31,15 +29,7 @@ public sealed class AgentWorkflowService(MtaDebugService debug, RoundTelemetrySe
         var playersTask = debug.ListPlayersAsync(playerLimit, null, cancellationToken);
         var logsTask = debug.GetLogsAsync(MtaDebugService.MaxLogLines, null, cancellationToken);
         var failedTask = debug.ListResourcesAsync("failed", 50, null, cancellationToken);
-        var roundTask = includeRound
-            ? roundTelemetry.GetRoundState(roundId, cancellationToken)
-            : null;
-
         var pending = new List<Task> { statusTask, playersTask, logsTask, failedTask };
-        if (roundTask is not null)
-        {
-            pending.Add(roundTask);
-        }
 
         await Task.WhenAll(pending);
 
@@ -102,36 +92,6 @@ public sealed class AgentWorkflowService(MtaDebugService debug, RoundTelemetrySe
             warnings.Add($"failed resources: {failed.Message ?? "unavailable"}");
         }
 
-        JsonElement? round = null;
-        if (roundTask is not null)
-        {
-            var roundJson = await roundTask;
-            try
-            {
-                using var document = JsonDocument.Parse(roundJson);
-                round = document.RootElement.Clone();
-                if (round.Value.TryGetProperty("available", out var available) &&
-                    available.ValueKind == JsonValueKind.False)
-                {
-                    var reason = round.Value.TryGetProperty("reason", out var reasonElement)
-                        ? reasonElement.GetString()
-                        : null;
-                    warnings.Add($"round: {reason ?? "round telemetry is unavailable"}");
-                }
-                else if (roundId is { } id &&
-                         round.Value.TryGetProperty("playerCount", out var roundPlayers) &&
-                         roundPlayers.TryGetInt32(out var count) &&
-                         count == 0)
-                {
-                    attention.Add($"No online player is tagged to round {id}.");
-                }
-            }
-            catch (JsonException)
-            {
-                warnings.Add($"round: {Truncate(roundJson, 200)}");
-            }
-        }
-
         if (failedResources.Count > 0)
         {
             var names = string.Join(", ", failedResources
@@ -159,7 +119,6 @@ public sealed class AgentWorkflowService(MtaDebugService debug, RoundTelemetrySe
             Server = server,
             PlayerCount = playersResult.Ok ? playersResult.TotalCount ?? players.Count : null,
             Players = players,
-            Round = round,
             RecentErrors = recentErrors,
             FailedResources = failedResources,
             Attention = attention,
@@ -403,10 +362,9 @@ public sealed class AgentWorkflowService(MtaDebugService debug, RoundTelemetrySe
             ? $"{(int)span.TotalHours}h {span.Minutes}m"
             : $"{span.Minutes}m {span.Seconds}s";
     }
-
-    private static string Truncate(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength] + "…";
-
     private static string Error(string message) =>
         JsonToolOutput.Serialize(new { matched = false, timedOut = false, error = message });
 }
+
+
+

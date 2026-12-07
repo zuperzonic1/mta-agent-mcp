@@ -61,7 +61,7 @@ public sealed class ToolPermissionPolicy
             ["WaitForPlayer"] = ToolScope.Read,
             ["WaitForResourceState"] = ToolScope.Read,
             ["GetClientState"] = ToolScope.Read,
-            ["ClickUI"] = ToolScope.Read,
+            ["GetGuiTree"] = ToolScope.Read,
 
             // Mutating operations.
             ["StartResource"] = ToolScope.Write,
@@ -83,6 +83,8 @@ public sealed class ToolPermissionPolicy
             "RestartResource",
             "StopResource",
             "RestartResourceSafe",
+            "RunClientCode",
+            "SendKey",
         };
 
     private readonly MtaDebugCompanionOptions _options;

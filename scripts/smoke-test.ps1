@@ -128,14 +128,13 @@ try {
         'StartResource', 'RestartResource', 'StopResource',
         'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
-        'RunClientCode', 'GetClientState', 'SendKey', 'ClickUI',
-        'GetTrackerSnapshot', 'GetTrackerHistory', 'GetTrackerEvents',
+        'RunClientCode', 'GetClientState', 'GetGuiTree', 'SendKey',
         'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
-        'GetRoundState', 'GetRoundPlayers', 'GetDimensionPlayers', 'GetTrackerEventsFiltered',
+        'GetDimensionPlayers',
         'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
         'ListResourceFiles', 'ReadResourceFile', 'SearchResourceFiles',
         'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
-        'GetElementData', 'GetRecentChat', 'GetCommandOutput',
+        'GetElementData', 'GetCommandOutput',
         'GetAgentContext', 'WaitForPlayer', 'WaitForResourceState'
     )
 
@@ -151,7 +150,6 @@ try {
     foreach ($tool in $list.result.tools) { $byName[$tool.name] = $tool }
     $annotationChecks = @(
         @{ Name = 'GetConnectionDiagnostics'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
-        @{ Name = 'GetRoundState'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
         @{ Name = 'ValidateResource'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
         @{ Name = 'RestartResourceSafe'; ReadOnly = $false; Destructive = $true; Idempotent = $false },
         @{ Name = 'GetAgentContext'; ReadOnly = $true; Destructive = $false; Idempotent = $true },
@@ -201,21 +199,6 @@ $checks = @(
             param($text)
             $json = $text | ConvertFrom-Json
             return ($json.found -eq $false)
-        } },
-    @{ Name = 'GetTrackerSnapshot'; Arguments = @{}; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return $null -ne $json.available
-        } },
-    @{ Name = 'GetTrackerHistory'; Arguments = @{ samples = 2 }; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return $null -ne $json.available
-        } },
-    @{ Name = 'GetTrackerEvents'; Arguments = @{ count = 3 }; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return $null -ne $json.available
         } },
     @{ Name = 'GetLogs'; Arguments = @{ lines = 3 }; Validate = {
             param($text)
@@ -295,25 +278,10 @@ $checks = @(
             $json = $text | ConvertFrom-Json
             return ($json.found -eq $true -and $null -ne $json.elements)
         } },
-    @{ Name = 'GetRoundState'; Arguments = @{}; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return ($null -ne $json.available)
-        } },
-    @{ Name = 'GetRoundPlayers'; Arguments = @{}; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return ($json.available -eq $false) -or ($null -ne $json.playerCount)
-        } },
     @{ Name = 'GetDimensionPlayers'; Arguments = @{ dimension = 0 }; Validate = {
             param($text)
             $json = $text | ConvertFrom-Json
-            return ($json.dimension -eq 0 -and $null -ne $json.counts)
-        } },
-    @{ Name = 'GetTrackerEventsFiltered'; Arguments = @{ limit = 3 }; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return ($null -ne $json.available)
+            return ($json.dimension -eq 0 -and $null -ne $json.playerCount)
         } },
     @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }; Validate = {
             param($text)
@@ -408,6 +376,7 @@ Write-Host ("Result: {0} passed, {1} failed" -f $script:Passes, $script:Failures
 if ($script:Failures -gt 0) {
     exit 1
 }
+
 
 
 

@@ -48,7 +48,7 @@ public class ToolPermissionPolicyTests
     [InlineData("GetDimensionPlayers")]
     [InlineData("GetTrackerEventsFiltered")]
     [InlineData("GetClientState")]
-    [InlineData("ClickUI")]
+    [InlineData("GetGuiTree")]
     public void Read_only_tools_remain_available_in_read_only_mode(string tool)
     {
         var policy = new ToolPermissionPolicy(new MtaDebugCompanionOptions { ReadOnly = true });
@@ -96,4 +96,5 @@ public class ToolPermissionPolicyTests
         Assert.Equal(ToolScope.Read, policy.GetEffectiveScope("GetClientState"));
     }
 }
+
 

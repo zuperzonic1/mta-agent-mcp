@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -23,18 +23,14 @@ public class ToolMetadataTests
         ["RestartResource"] = typeof(ResourceActionResult),
         ["StopResource"] = typeof(ResourceActionResult),
         ["ListPlayers"] = typeof(ListPlayersResult),
-        ["GetPlayerInfo"] = typeof(GetPlayerInfoResult),
-        ["GetTrackerSnapshot"] = typeof(TrackerSnapshotResult),
-        ["GetTrackerHistory"] = typeof(TrackerHistoryResult),
-        ["GetTrackerEvents"] = typeof(TrackerEventsResult)
+        ["GetPlayerInfo"] = typeof(GetPlayerInfoResult)
     };
 
     private static readonly string[] LegacyToolNames =
     [
         "GetServerStatus", "GetServerLog", "GetLogs", "Screenshot", "RunCode",
         "ListResources", "GetResourceInfo", "StartResource", "RestartResource",
-        "StopResource", "ListPlayers", "GetPlayerInfo", "GetTrackerSnapshot",
-        "GetTrackerHistory", "GetTrackerEvents"
+        "StopResource", "ListPlayers", "GetPlayerInfo"
     ];
 
     private static Dictionary<string, (MethodInfo Method, McpServerToolAttribute Attribute)> Tools() =>
@@ -136,3 +132,4 @@ public class ToolMetadataTests
         }
     }
 }
+

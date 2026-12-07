@@ -87,6 +87,13 @@ Copy-Item .\MtaDebugCompanionMcp.Http\appsettings.local.example.json `
 dotnet run --project .\MtaDebugCompanionMcp.Http -c Release
 ```
 
+For a self-contained folder and the Windows launcher:
+
+```powershell
+.\scripts\publish.ps1
+.\start-mcp.cmd
+```
+
 The MCP endpoint is `http://localhost:5277`. Keep the process running while your
 MCP client is connected.
 
@@ -98,7 +105,7 @@ variables with the `MTA_MCP_` prefix.
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `serverHost` | `http://127.0.0.1:22005` | MTA HTTP endpoint. Prefer IPv4 `127.0.0.1`. |
-| `apiKey` | `default` | Sent as the `api-key` header to `debugCompanion`. |
+| `apiKey` | required | Sent as the `api-key` header to `debugCompanion`. The resource rejects the placeholder `default`; generate a real 16+ character key first. |
 | `serverLogPath` | empty | Absolute path to `mods/deathmatch/logs/server.log`. Enables log tailing, validation, and resource file tools. |
 | `requestTimeoutSeconds` | `20` | Per-call timeout, clamped to 1-300. |
 | `readOnly` | `false` | Hide and reject every mutating tool. |
@@ -133,9 +140,11 @@ Copy it into:
 <mta-server>/mods/deathmatch/resources/debugCompanion
 ```
 
-Keep the API key already configured on the server. The repository `meta.xml`
-uses the placeholder `default`; do not overwrite a deployed real key. Restart
-the resource after copying, then verify it is running.
+The repository `meta.xml` ships the placeholder `default`, which disables HTTP
+exports. Generate a real key with `/generatekey` as an admin (it is saved to
+`settings.xml`) or set `@apiKey` yourself, then copy that key into the MCP
+`apiKey`. Do not overwrite a deployed real key. Restart the resource after
+copying, then verify it is running.
 
 Client-side tools also require the resource's `client/main.lua`, so redeploy the
 whole resource, not only the server exports. A client must finish loading before
@@ -211,29 +220,13 @@ required.
 | `GetElementTree` | Inspect the server element tree. |
 | `GetNearbyElements` | Find elements around a position. |
 | `GetElementData` | Read element data by key or prefix. |
-| `GetRecentChat` | Recent chat lines. |
 | `GetCommandOutput` | Recent command output. |
 
-### Live telemetry (`dev_tracker`)
+### Dimensions
 
 | Tool | What it does |
 | --- | --- |
-| `GetTrackerSnapshot` | Latest player/vehicle samples. |
-| `GetTrackerHistory` | Bounded sample history. |
-| `GetTrackerEvents` | Recent tracker events. |
-| `GetTrackerEventsFiltered` | Filter by player, dimension, time, and event type. |
-
-### Rounds / dimensions
-
-| Tool | What it does |
-| --- | --- |
-| `GetRoundState` | HUD-visible round state for one round. |
-| `GetRoundPlayers` | Players in a round. |
-| `GetDimensionPlayers` | Players in a dimension. |
-
-Round tools work with resources that publish the documented element-data keys,
-such as the included Jefferson PVE resource. They report `available: false` when
-that data is not present.
+| `GetDimensionPlayers` | Players and element counts in any dimension. |
 
 ### Client debugging
 
@@ -241,8 +234,8 @@ that data is not present.
 | --- | --- |
 | `RunClientCode` | Run Lua in one player's client. |
 | `GetClientState` | Read client state and bridge status. |
+| `GetGuiTree` | Inspect visible GUI elements, positions and clipping. |
 | `SendKey` | Send a control action to a client. |
-| `ClickUI` | Click a GUI element on a client when supported. |
 
 ### Agent workflow
 
@@ -286,7 +279,7 @@ dotnet test .\MtaDebugCompanionMcp.Tests -c Release
 Live smoke test against a running MTA server:
 
 ```powershell
-.\scripts\smoke-test.ps1 -BaseUrl http://localhost:5277
+.\scripts\smoke-test.ps1 -McpUrl http://localhost:5277
 ```
 
 The smoke test is read-only except for explicit checks that require a test
@@ -313,7 +306,6 @@ scripts/                       smoke and client tests
 | Screenshot says no MTA window | Run the MCP in the same desktop session and keep the MTA window available. |
 | Client tools time out | Redeploy the whole `debugCompanion` resource and let the client finish loading. |
 | `serverLogPath` tools unavailable | Set `serverLogPath` to the real `mods/deathmatch/logs/server.log`. |
-| Build fails with `MSB3030` for `MtaWikiMcp.Stdio` | Add an empty ignored `MtaWikiMcp.Stdio/appsettings.local.json` or use CI. |
 
 ## Disclaimer
 

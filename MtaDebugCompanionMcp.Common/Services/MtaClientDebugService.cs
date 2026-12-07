@@ -94,6 +94,16 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
         return await ExecuteAsync(player.Trim(), ClientStateLua, DefaultTimeoutMs);
     }
 
+    public async Task<string> GetGuiTree(string? player, bool includeHidden = false)
+    {
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return "Error: player is required (online player name, account name, or unique name fragment).";
+        }
+
+        return await ExecuteAsync(player.Trim(), GuiTreeLua(includeHidden), DefaultTimeoutMs);
+    }
+
     public async Task<string> SendKey(string? player, string? key, int downMs = 120)
     {
         if (string.IsNullOrWhiteSpace(player))
@@ -136,17 +146,6 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
         return result;
     }
 
-    public static string ClickUI(string? player, int screenX, int screenY)
-    {
-        var target = string.IsNullOrWhiteSpace(player) ? "(not specified)" : player.Trim();
-
-        return
-            $"Unavailable: ClickUI cannot safely synthesize a mouse click in MTA:SA. The client API can move and inspect the cursor and GUI, " +
-            $"but it has no supported function that dispatches a real GUI click at arbitrary screen coordinates; faking onClientGUIClick would " +
-            $"bypass input handling and produce misleading test results. Requested target: player='{target}', screenX={screenX}, screenY={screenY}. " +
-            "Use RunClientCode to call the target element's handler/export directly, or SendKey for keyboard controls. " +
-            "GetClientState reports screen size, cursor position and HUD state.";
-    }
 
     // ------------------------------------------------------------ execution
 
@@ -668,6 +667,51 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
                 hud = hud,
                 cursor = cursor,
                 controls = controls
+            })
+        end)()
+        """;
+
+    private static string GuiTreeLua(bool includeHidden) => $$"""
+        (function()
+            local types = {
+                "gui-window", "gui-button", "gui-label", "gui-edit", "gui-gridlist",
+                "gui-checkbox", "gui-combobox", "gui-tabpanel", "gui-tab", "gui-staticimage",
+                "gui-memo", "gui-progressbar", "gui-radiobutton", "gui-scrollbar",
+                "gui-scrollpane", "gui-texture"
+            }
+            local includeHidden = {{(includeHidden ? "true" : "false")}}
+            local elements = {}
+            local screenWidth, screenHeight = guiGetScreenSize()
+
+            for _, elementType in ipairs(types) do
+                for _, element in ipairs(getElementsByType(elementType)) do
+                    local visible = guiGetVisible(element)
+                    if includeHidden or visible then
+                        local x, y = guiGetPosition(element, false)
+                        local width, height = guiGetSize(element, false)
+                        local okText, text = pcall(guiGetText, element)
+                        local okFont, font = pcall(guiGetFont, element)
+                        local parent = getElementParent(element)
+                        elements[#elements + 1] = {
+                            id = getElementID(element) or tostring(element),
+                            type = elementType,
+                            text = okText and tostring(text or "") or "",
+                            x = x, y = y, width = width, height = height,
+                            visible = visible,
+                            enabled = guiGetEnabled(element),
+                            alpha = guiGetAlpha(element),
+                            font = okFont and tostring(font or "") or "",
+                            parent = isElement(parent) and (getElementID(parent) or tostring(parent)) or nil,
+                            parentType = isElement(parent) and getElementType(parent) or nil
+                        }
+                    end
+                end
+            end
+
+            return toJSON({
+                screen = { width = screenWidth, height = screenHeight },
+                count = #elements,
+                elements = elements
             })
         end)()
         """;
