@@ -222,28 +222,6 @@ public class MtaDebugCompanionTools(
     }
 
     [McpServerTool(
-        Name = nameof(RestartResource),
-        IconSource = MtaLogoUrl,
-        ReadOnly = false,
-        Destructive = true,
-        Idempotent = true,
-        OpenWorld = false,
-        UseStructuredContent = true,
-        OutputSchemaType = typeof(ResourceActionResult))]
-    [Description("Restart a resource by name. Use after editing its scripts; check GetLogs for errors. Cancellation and progress notifications are supported.")]
-    public async Task<CallToolResult> RestartResource(
-        string? name = null,
-        bool confirm = false,
-        IProgress<ProgressNotificationValue>? progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        progress?.Report(ResourceProgress("Restarting resource", 0));
-        var result = await debug.RestartResourceAsync(name, cancellationToken);
-        progress?.Report(ResourceProgress(result.Ok ? "Completed" : "Failed", 2));
-        return ResourceText(result);
-    }
-
-    [McpServerTool(
         Name = nameof(StopResource),
         IconSource = MtaLogoUrl,
         ReadOnly = false,
@@ -276,12 +254,13 @@ public class MtaDebugCompanionTools(
         OpenWorld = false,
         UseStructuredContent = true,
         OutputSchemaType = typeof(ListPlayersResult))]
-    [Description("List online players with account, ping, health, armour, team, vehicle, position and speed. Works with zero players online. 'limit' is the page size (default 100, 1-500); use page cursors to page.")]
+    [Description("List online players with account, ping, health, armour, team, vehicle, position and speed. Works with zero players online. Optionally filter by dimension. 'limit' is the page size (default 100, 1-500); use page cursors to page.")]
     public Task<CallToolResult> ListPlayers(
         int limit = MtaDebugService.DefaultPlayerLimit,
         string? cursor = null,
+        int? dimension = null,
         CancellationToken cancellationToken = default) =>
-        TextResult(debug.ListPlayersAsync(limit, cursor, cancellationToken));
+        TextResult(debug.ListPlayersAsync(limit, cursor, dimension, cancellationToken));
 
     [McpServerTool(
         Name = nameof(GetPlayerInfo),

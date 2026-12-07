@@ -52,7 +52,7 @@ public sealed class McpDiagnosticsService(
         DateTimeOffset? serverLogLastWrite = null;
         if (string.IsNullOrWhiteSpace(options.ServerLogPath))
         {
-            warnings.Add("serverLogPath is not configured; GetServerLog and the server-log fallback in GetCommandOutput are unavailable.");
+            warnings.Add("serverLogPath is not configured; GetServerLog and the server-log fallback in GetResourceErrors are unavailable.");
         }
         else
         {

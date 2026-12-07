@@ -203,7 +203,7 @@ required.
 | --- | --- |
 | `ListResources` | List resources and states. |
 | `GetResourceInfo` | Detailed resource metadata. |
-| `StartResource` / `RestartResource` / `StopResource` | Resource control. |
+| `StartResource` / `StopResource` | Resource control. |
 | `RestartResourceSafe` | Validate, restart, report load errors, optional state rollback. |
 | `ValidateResource` | Compile-check every Lua script without executing it. |
 | `ListResourceFiles` | List files inside a deployed resource. |
@@ -215,18 +215,11 @@ required.
 
 | Tool | What it does |
 | --- | --- |
-| `ListPlayers` | Online players and compact state. |
+| `ListPlayers` | Online players and compact state, optionally filtered by dimension. |
 | `GetPlayerInfo` | Detailed player/account/serial/position data. |
 | `GetElementTree` | Inspect the server element tree. |
 | `GetNearbyElements` | Find elements around a position. |
 | `GetElementData` | Read element data by key or prefix. |
-| `GetCommandOutput` | Recent command output. |
-
-### Dimensions
-
-| Tool | What it does |
-| --- | --- |
-| `GetDimensionPlayers` | Players and element counts in any dimension. |
 
 ### Client debugging
 

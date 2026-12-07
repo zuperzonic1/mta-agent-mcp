@@ -26,7 +26,7 @@ public sealed class AgentWorkflowService(MtaDebugService debug)
         playerLimit = Math.Clamp(playerLimit, 1, 100);
 
         var statusTask = debug.GetServerStatusAsync(cancellationToken);
-        var playersTask = debug.ListPlayersAsync(playerLimit, null, cancellationToken);
+        var playersTask = debug.ListPlayersAsync(playerLimit, null, null, cancellationToken);
         var logsTask = debug.GetLogsAsync(MtaDebugService.MaxLogLines, null, cancellationToken);
         var failedTask = debug.ListResourcesAsync("failed", 50, null, cancellationToken);
         var pending = new List<Task> { statusTask, playersTask, logsTask, failedTask };
@@ -173,6 +173,7 @@ public sealed class AgentWorkflowService(MtaDebugService debug)
             polls++;
             var list = await debug.ListPlayersAsync(
                 MtaDebugService.MaxPlayerLimit,
+                null,
                 null,
                 cancellationToken);
 

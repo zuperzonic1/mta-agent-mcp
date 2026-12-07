@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -20,7 +20,6 @@ public class ToolMetadataTests
         ["ListResources"] = typeof(ListResourcesResult),
         ["GetResourceInfo"] = typeof(GetResourceInfoResult),
         ["StartResource"] = typeof(ResourceActionResult),
-        ["RestartResource"] = typeof(ResourceActionResult),
         ["StopResource"] = typeof(ResourceActionResult),
         ["ListPlayers"] = typeof(ListPlayersResult),
         ["GetPlayerInfo"] = typeof(GetPlayerInfoResult)
@@ -29,7 +28,7 @@ public class ToolMetadataTests
     private static readonly string[] LegacyToolNames =
     [
         "GetServerStatus", "GetServerLog", "GetLogs", "Screenshot", "RunCode",
-        "ListResources", "GetResourceInfo", "StartResource", "RestartResource",
+        "ListResources", "GetResourceInfo", "StartResource",
         "StopResource", "ListPlayers", "GetPlayerInfo"
     ];
 
@@ -78,7 +77,7 @@ public class ToolMetadataTests
     {
         var tools = Tools();
 
-        foreach (var name in StructuredTools.Keys.Except(["RunCode", "StartResource", "RestartResource", "StopResource"]))
+        foreach (var name in StructuredTools.Keys.Except(["RunCode", "StartResource", "StopResource"]))
         {
             var attribute = tools[name].Attribute;
             Assert.True(attribute.ReadOnly, $"{name} should be read-only.");
@@ -97,7 +96,7 @@ public class ToolMetadataTests
         Assert.False(runCode.Idempotent);
         Assert.True(runCode.OpenWorld);
 
-        foreach (var name in new[] { "RestartResource", "StopResource" })
+        foreach (var name in new[] { "StopResource" })
         {
             var attribute = tools[name].Attribute;
             Assert.False(attribute.ReadOnly);
@@ -113,7 +112,7 @@ public class ToolMetadataTests
     {
         var tools = Tools();
 
-        foreach (var name in new[] { "RunCode", "StartResource", "RestartResource", "StopResource" })
+        foreach (var name in new[] { "RunCode", "StartResource", "StopResource" })
         {
             var parameters = tools[name].Method.GetParameters();
             Assert.Contains(parameters, p => p.ParameterType == typeof(CancellationToken));
@@ -132,4 +131,5 @@ public class ToolMetadataTests
         }
     }
 }
+
 

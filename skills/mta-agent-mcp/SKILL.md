@@ -12,7 +12,7 @@ resource, not a specific game mode.
 ## Safety first
 
 - Call `GetMcpHealth` before assuming the bridge is healthy.
-- `RunCode`, `RestartResource`, and `StopResource` require `confirm: true`.
+- `RunCode`, `RunClientCode`, `SendKey`, `RestartResourceSafe`, and `StopResource` require `confirm: true`.
 - Never put API keys, passwords, or private player data into Lua, chat, logs, or
   tool arguments that are written to an audit log.
 - Prefer purpose-built read tools over `RunCode`.
@@ -54,8 +54,8 @@ available in the same desktop session.
 | Server health | `GetServerStatus`, `GetServerMetrics`, `GetMcpHealth` |
 | Resources | `ListResources`, `GetResourceInfo`, `GetResourceErrors`, `ValidateResource` |
 | Resource source | `ListResourceFiles`, `ReadResourceFile`, `SearchResourceFiles` |
-| Players | `ListPlayers`, `GetPlayerInfo`, `GetDimensionPlayers` |
-| Logs | `GetLogs`, `GetServerLog`, `GetCommandOutput`, `WaitForLog` |
+| Players | `ListPlayers`, `GetPlayerInfo` (pass `dimension` to `ListPlayers` for a dimension filter) |
+| Logs | `GetLogs`, `GetServerLog`, `GetResourceErrors`, `WaitForLog` |
 | Lua | `RunCode`, `RunClientCode` |
 | Client | `GetClientState`, `SendKey`, `GetGuiTree` |
 | World | `GetElementTree`, `GetNearbyElements`, `GetElementData` |

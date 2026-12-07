@@ -32,7 +32,7 @@ public sealed class MtaDebugCompanionOptions
 
     /// <summary>
     /// Require an explicit <c>"confirm": true</c> argument for destructive tools
-    /// (RunCode, RestartResource and StopResource). Enabled by default.
+    /// (RunCode, RestartResourceSafe, RunClientCode, SendKey and StopResource). Enabled by default.
     /// </summary>
     public bool RequireConfirmation { get; init; } = true;
 

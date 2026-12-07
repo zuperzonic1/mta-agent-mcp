@@ -110,10 +110,11 @@ public sealed partial class MtaDebugService
     public async Task<ListPlayersResult> ListPlayersAsync(
         int limit = DefaultPlayerLimit,
         string? cursor = null,
+        int? dimension = null,
         CancellationToken cancellationToken = default)
     {
         limit = Math.Clamp(limit, 1, MaxPlayerLimit);
-        var outcome = await QueryAsync<ListPlayersResult>(ListPlayersLua, cancellationToken);
+        var outcome = await QueryAsync<ListPlayersResult>(ListPlayersLua(dimension), cancellationToken);
         if (outcome.Result is not { } result)
         {
             return outcome.Failure!;
@@ -300,11 +301,6 @@ public sealed partial class MtaDebugService
         string? name,
         CancellationToken cancellationToken = default) =>
         ResourceActionTypedAsync("start", name, cancellationToken);
-
-    public Task<ResourceActionResult> RestartResourceAsync(
-        string? name,
-        CancellationToken cancellationToken = default) =>
-        ResourceActionTypedAsync("restart", name, cancellationToken);
 
     public Task<ResourceActionResult> StopResourceAsync(
         string? name,

@@ -57,16 +57,5 @@ public class MtaInspectionTools(MtaDebugService debug)
         CancellationToken cancellationToken = default) =>
         debug.GetElementData(element, key, limit, offset, cancellationToken);
 
-    [McpServerTool(Name = nameof(GetCommandOutput), IconSource = MtaLogoUrl, ReadOnly = true)]
-    [Description("""
-        Get recent debug output and, when serverLogPath is configured, server.log lines. Filter with a
-        command/script name or message fragment; lines is 1-200. Useful for seeing the output of a
-        command run through RunCode or the server console.
-        """)]
-    public Task<string> GetCommandOutput(
-        string? command = null,
-        int lines = 100,
-        CancellationToken cancellationToken = default) =>
-        debug.GetCommandOutput(command, lines, cancellationToken);
 }
 

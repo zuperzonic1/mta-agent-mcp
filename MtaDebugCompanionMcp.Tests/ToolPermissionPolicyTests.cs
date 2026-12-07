@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Configuration;
 using MtaDebugCompanionMcp.Common.Security;
@@ -43,10 +43,6 @@ public class ToolPermissionPolicyTests
     [InlineData("ReadResourceFile")]
     [InlineData("SearchResourceFiles")]
     [InlineData("GetACLInfo")]
-    [InlineData("GetRoundState")]
-    [InlineData("GetRoundPlayers")]
-    [InlineData("GetDimensionPlayers")]
-    [InlineData("GetTrackerEventsFiltered")]
     [InlineData("GetClientState")]
     [InlineData("GetGuiTree")]
     public void Read_only_tools_remain_available_in_read_only_mode(string tool)
@@ -96,5 +92,6 @@ public class ToolPermissionPolicyTests
         Assert.Equal(ToolScope.Read, policy.GetEffectiveScope("GetClientState"));
     }
 }
+
 
 

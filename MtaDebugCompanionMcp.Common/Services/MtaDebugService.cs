@@ -12,7 +12,7 @@ namespace MtaDebugCompanionMcp.Common.Services;
 /// server-side Lua executed through the existing <c>httpRun</c> export, so the
 /// MCP does not need a second transport or changes to the debug resource.
 /// </summary>
-public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerLogReader serverLog)
+public sealed partial class MtaDebugService(MtaServerDebugClient client)
 {
     private const string ResultPrefix = "Command results: ";
     private const string StringSuffix = " [string]";
@@ -57,8 +57,8 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
         return QueryJsonAsync(GetResourceInfoLua(name.Trim()), cancellationToken);
     }
 
-    public Task<string> ListPlayers(CancellationToken cancellationToken = default) =>
-        QueryJsonAsync(ListPlayersLua, cancellationToken);
+    public Task<string> ListPlayers(int? dimension = null, CancellationToken cancellationToken = default) =>
+        QueryJsonAsync(ListPlayersLua(dimension), cancellationToken);
 
     public Task<string> GetPlayerInfo(string? player, CancellationToken cancellationToken = default)
     {
@@ -132,50 +132,6 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
             cancellationToken);
     }
 
-    public Task<string> GetRecentChat(int count = 50, CancellationToken cancellationToken = default) =>
-        QueryJsonAsync(TrackerEventsLua(Math.Clamp(count, 1, 200), "chat"), cancellationToken);
-
-    public async Task<string> GetCommandOutput(
-        string? command = null,
-        int lines = 100,
-        CancellationToken cancellationToken = default)
-    {
-        lines = Math.Clamp(lines, 1, 200);
-        var matches = new List<string>();
-
-        var debugRaw = await client.GetLogs(cancellationToken);
-        if (!IsError(debugRaw))
-        {
-            matches.AddRange(ExtractLogLines(debugRaw));
-        }
-
-        var serverTail = serverLog.ReadTail(500);
-        if (!string.IsNullOrWhiteSpace(serverTail) &&
-            !serverTail.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) &&
-            !serverTail.StartsWith("(server.log", StringComparison.OrdinalIgnoreCase))
-        {
-            matches.AddRange(serverTail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        }
-
-        var filtered = string.IsNullOrWhiteSpace(command)
-            ? matches
-            : matches.Where(line => line.Contains(command.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        var distinct = filtered.Distinct(StringComparer.Ordinal).ToList();
-        var tail = distinct.Skip(Math.Max(0, distinct.Count - lines)).ToList();
-
-        return JsonSerializer.Serialize(new
-        {
-            available = tail.Count > 0,
-            command = string.IsNullOrWhiteSpace(command) ? null : command.Trim(),
-            warnings = tail.Count == 0
-                ? new[] { "No matching debugCompanion or server log lines were found. Configure serverLogPath or run the command first." }
-                : Array.Empty<string>(),
-            totalMatches = distinct.Count,
-            count = tail.Count,
-            lines = tail,
-        }, PrettyJson);
-    }
-
     public async Task<string> GetLogs(int lines = 100, CancellationToken cancellationToken = default)
     {
         var raw = await client.GetLogs(cancellationToken);
@@ -189,9 +145,6 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
 
     public Task<string> StartResource(string? name, CancellationToken cancellationToken = default) =>
         ResourceActionAsync("start", name, cancellationToken);
-
-    public Task<string> RestartResource(string? name, CancellationToken cancellationToken = default) =>
-        ResourceActionAsync("restart", name, cancellationToken);
 
     public Task<string> StopResource(string? name, CancellationToken cancellationToken = default) =>
         ResourceActionAsync("stop", name, cancellationToken);
@@ -414,63 +367,6 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
         {
             return json;
         }
-    }
-
-    /// <summary>Flattens the debugCompanion log JSON into plain lines.</summary>
-    private static IEnumerable<string> ExtractLogLines(string raw)
-    {
-        var lines = new List<string>();
-        try
-        {
-            using var document = JsonDocument.Parse(raw);
-            var root = Normalize(document.RootElement);
-            if (root.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in root.EnumerateArray())
-                {
-                    var line = DescribeLogItem(item);
-                    if (!string.IsNullOrWhiteSpace(line))
-                    {
-                        lines.Add(line);
-                    }
-                }
-            }
-            else
-            {
-                var line = DescribeLogItem(root);
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    lines.Add(line);
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            lines.AddRange(raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        }
-
-        return lines;
-    }
-
-    private static string? DescribeLogItem(JsonElement item)
-    {
-        if (item.ValueKind == JsonValueKind.String)
-        {
-            return item.GetString();
-        }
-
-        if (item.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var name in new[] { "message", "text", "line", "output" })
-            {
-                if (item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
-                {
-                    return value.GetString();
-                }
-            }
-        }
-
-        return item.GetRawText();
     }
 
     // ------------------------------------------------------------ Lua source
@@ -1017,7 +913,10 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
             """;
     }
 
-    private const string ListPlayersLua = """
+    private static string ListPlayersLua(int? dimension)
+    {
+        var filter = dimension?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "nil";
+        return $$"""
         (function()
             local function safe(fn, ...)
                 if type(fn) ~= "function" then return nil end
@@ -1038,34 +937,39 @@ public sealed partial class MtaDebugService(MtaServerDebugClient client, ServerL
                 return math.floor(math.sqrt(vx * vx + vy * vy + vz * vz) * 1800 + 0.5) / 10
             end
 
+            local dimensionFilter = {{filter}}
             local rows = {}
             for _, player in ipairs(getElementsByType("player")) do
-                local account = safe(getPlayerAccount, player)
-                local team = safe(getPlayerTeam, player)
-                local vehicle = safe(getPedOccupiedVehicle, player)
+                local playerDimension = safe(getElementDimension, player)
+                if dimensionFilter == nil or playerDimension == dimensionFilter then
+                    local account = safe(getPlayerAccount, player)
+                    local team = safe(getPlayerTeam, player)
+                    local vehicle = safe(getPedOccupiedVehicle, player)
 
-                rows[#rows + 1] = {
-                    name = getPlayerName(player),
-                    account = account and safe(getAccountName, account) or nil,
-                    guest = account and safe(isGuestAccount, account) or nil,
-                    ping = safe(getPlayerPing, player),
-                    health = safe(getElementHealth, player),
-                    armor = safe(getPedArmor, player),
-                    team = team and safe(getTeamName, team) or nil,
-                    vehicle = vehicle and safe(getVehicleName, vehicle) or nil,
-                    dimension = safe(getElementDimension, player),
-                    interior = safe(getElementInterior, player),
-                    money = safe(getPlayerMoney, player),
-                    wanted = safe(getPlayerWantedLevel, player),
-                    position = vec(getElementPosition, player),
-                    speedKmh = speedKmh(player)
-                }
+                    rows[#rows + 1] = {
+                        name = getPlayerName(player),
+                        account = account and safe(getAccountName, account) or nil,
+                        guest = account and safe(isGuestAccount, account) or nil,
+                        ping = safe(getPlayerPing, player),
+                        health = safe(getElementHealth, player),
+                        armor = safe(getPedArmor, player),
+                        team = team and safe(getTeamName, team) or nil,
+                        vehicle = vehicle and safe(getVehicleName, vehicle) or nil,
+                        dimension = playerDimension,
+                        interior = safe(getElementInterior, player),
+                        money = safe(getPlayerMoney, player),
+                        wanted = safe(getPlayerWantedLevel, player),
+                        position = vec(getElementPosition, player),
+                        speedKmh = speedKmh(player)
+                    }
+                end
             end
 
             table.sort(rows, function(a, b) return a.name < b.name end)
             return toJSON({ count = #rows, players = rows })
         end)()
         """;
+    }
 
     private static string GetPlayerInfoLua(string player)
     {

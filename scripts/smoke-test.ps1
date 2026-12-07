@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     Read-only-by-intent smoke test for the MTA Agent MCP server.
@@ -126,16 +126,15 @@ try {
 
     $required = @(
         'RunCode', 'GetLogs', 'Screenshot',
-        'StartResource', 'RestartResource', 'StopResource',
+        'StartResource', 'StopResource',
         'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
         'RunClientCode', 'GetClientState', 'GetGuiTree', 'SendKey',
         'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
-        'GetDimensionPlayers',
         'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
         'ListResourceFiles', 'ReadResourceFile', 'SearchResourceFiles',
         'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
-        'GetElementData', 'GetCommandOutput',
+        'GetElementData',
         'GetAgentContext', 'WaitForPlayer', 'WaitForResourceState'
     )
 
@@ -279,11 +278,6 @@ $checks = @(
             $json = $text | ConvertFrom-Json
             return ($json.found -eq $true -and $null -ne $json.elements)
         } },
-    @{ Name = 'GetDimensionPlayers'; Arguments = @{ dimension = 0 }; Validate = {
-            param($text)
-            $json = $text | ConvertFrom-Json
-            return ($json.dimension -eq 0 -and $null -ne $json.playerCount)
-        } },
     @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }; Validate = {
             param($text)
             return (-not [string]::IsNullOrWhiteSpace($text))
@@ -303,7 +297,7 @@ foreach ($check in $checks) {
         $valid = & $check.Validate $text
         if ($valid) {
             $preview = ($text -replace '\s+', ' ')
-            if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + 'â€¦' }
+            if ($preview.Length -gt 80) { $preview = $preview.Substring(0, 80) + '…' }
             Write-Result $true $check.Name $preview
         }
         else {
@@ -377,6 +371,8 @@ Write-Host ("Result: {0} passed, {1} failed" -f $script:Passes, $script:Failures
 if ($script:Failures -gt 0) {
     exit 1
 }
+
+
 
 
 

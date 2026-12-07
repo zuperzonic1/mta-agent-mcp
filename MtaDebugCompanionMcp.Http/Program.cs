@@ -59,14 +59,14 @@ builder.Services
             Safety model:
             - Tools are classified read, write or admin. GetMcpHealth reports the effective permissions.
             - If readOnly=true, only read tools are listed and callable; write/admin tools are hidden and rejected.
-            - RunCode, RestartResource and StopResource require an explicit "confirm": true argument.
+            - RunCode, RestartResourceSafe, RunClientCode, SendKey and StopResource require an explicit "confirm": true argument.
             - Every call is written to an append-only JSONL audit log with redacted arguments.
             - Never put API keys, passwords or other secrets into RunCode, chat or log content.
 
             Workflow:
             - Start with GetMcpHealth, GetServerStatus and GetServerMetrics.
             - Use purpose-built tools before RunCode. Use ListResources/GetResourceInfo and ListPlayers/GetPlayerInfo.
-            - GetLogs/GetServerLog/GetCommandOutput show recent errors and command output.
+            - GetLogs/GetServerLog/GetResourceErrors show recent errors and log lines.
             - Element inspection is paginated; respect limit/offset and use nextOffset to continue.
             - After a resource or code change, check GetLogs for errors and confirm the resulting state.
             """;

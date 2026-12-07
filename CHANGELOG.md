@@ -11,7 +11,7 @@ All notable changes to this project are documented here.
 - Public release documentation, CI, security policy, contribution guide, and
   MIT license.
 - `GetAgentContext`, `WaitForPlayer`, and `WaitForResourceState`.
-- General `GetDimensionPlayers` and `GetGuiTree` tools for any MTA resource.
+- General `GetGuiTree` tool and dimension filtering on `ListPlayers`.
 - Security scopes, read-only mode, destructive confirmation, audit logging, and
   secret redaction.
 - Structured content, pagination, and MCP annotations.
@@ -21,7 +21,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
-- README rewritten for public use and the full 36-tool general catalog.
+- README rewritten for public use and the full 33-tool general catalog.
 - Removed game-mode-specific round/tracker/chat tools so the server is generic.
 - `ClickUI` removed; use `GetGuiTree` plus `SendKey` for client UI automation.
 - API keys shorter than 16 characters or equal to `default` are rejected.

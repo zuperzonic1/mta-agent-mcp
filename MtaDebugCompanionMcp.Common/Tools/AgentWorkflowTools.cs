@@ -77,7 +77,7 @@ public class AgentWorkflowTools(AgentWorkflowService workflow)
         Idempotent = true)]
     [Description("""
         Wait until a resource reaches a state: running (default), loaded, stopped, failed or missing. Use this
-        after StartResource/RestartResource/StopResource or after redeploying scripts instead of guessing a
+        after StartResource/RestartResourceSafe/StopResource or after redeploying scripts instead of guessing a
         delay. Polls every pollIntervalMs (100..5000) until timeoutMs (0..60000). Returns matched/timedOut,
         the observed state, found, waitedMs, polls and loadFailureReason. Read-only; a clean timeout is not an
         error.

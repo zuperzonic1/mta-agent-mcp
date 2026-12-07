@@ -28,7 +28,7 @@ internal static class ServiceTestHarness
         {
             BaseAddress = new Uri(options.ServerHost)
         };
-        return new MtaDebugService(new MtaServerDebugClient(http, options), new ServerLogReader(options));
+        return new MtaDebugService(new MtaServerDebugClient(http, options));
     }
 
     private sealed class FakeHandler(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
