@@ -49,6 +49,57 @@ public class ResourceSafetyTools(ResourceSafetyService safety)
         safety.RestartResourceSafeAsync(name, rollbackOnFailure, cancellationToken);
 
     [McpServerTool(
+        Name = nameof(ListResourceFiles),
+        IconSource = MtaLogoUrl,
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true)]
+    [Description("""
+        List files inside an MTA resource discovered from serverLogPath. Returns relative paths, byte sizes and
+        modification times, sorted by path. Read-only; capped at 500 files. Use ReadResourceFile or
+        SearchResourceFiles for contents.
+        """)]
+    public Task<string> ListResourceFiles(string name, CancellationToken cancellationToken = default) =>
+        safety.ListResourceFilesAsync(name, cancellationToken);
+
+    [McpServerTool(
+        Name = nameof(ReadResourceFile),
+        IconSource = MtaLogoUrl,
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true)]
+    [Description("""
+        Read a UTF-8 text file inside an MTA resource discovered from serverLogPath. path must be relative to the
+        resource root; traversal and unsupported/binary file types are rejected. Returns content, bytes, chars and
+        truncated; maxChars is clamped to 1..200000 and files over 1 MiB are refused.
+        """)]
+    public Task<string> ReadResourceFile(
+        string name,
+        string path,
+        int maxChars = 20000,
+        CancellationToken cancellationToken = default) =>
+        safety.ReadResourceFileAsync(name, path, maxChars, cancellationToken);
+
+    [McpServerTool(
+        Name = nameof(SearchResourceFiles),
+        IconSource = MtaLogoUrl,
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true)]
+    [Description("""
+        Search text files inside an MTA resource discovered from serverLogPath. Returns file, line and a short
+        preview for each match. Skips binary/large files (256 KiB per file, 2 MiB total), caps results at 200 and
+        reports truncated=true when the cap is hit. Set caseSensitive=true for an exact-case search.
+        """)]
+    public Task<string> SearchResourceFiles(
+        string name,
+        string query,
+        int maxResults = 50,
+        bool caseSensitive = false,
+        CancellationToken cancellationToken = default) =>
+        safety.SearchResourceFilesAsync(name, query, maxResults, caseSensitive, cancellationToken);
+
+    [McpServerTool(
         Name = nameof(GetACLInfo),
         IconSource = MtaLogoUrl,
         ReadOnly = true,

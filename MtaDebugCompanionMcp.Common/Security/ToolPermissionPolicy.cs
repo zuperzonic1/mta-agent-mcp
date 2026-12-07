@@ -1,4 +1,4 @@
-using MtaDebugCompanionMcp.Common.Configuration;
+﻿using MtaDebugCompanionMcp.Common.Configuration;
 
 namespace MtaDebugCompanionMcp.Common.Security;
 
@@ -49,6 +49,9 @@ public sealed class ToolPermissionPolicy
             ["GetResourceErrors"] = ToolScope.Read,
             ["GetConnectionDiagnostics"] = ToolScope.Read,
             ["ValidateResource"] = ToolScope.Read,
+            ["ListResourceFiles"] = ToolScope.Read,
+            ["ReadResourceFile"] = ToolScope.Read,
+            ["SearchResourceFiles"] = ToolScope.Read,
             ["GetACLInfo"] = ToolScope.Read,
             ["GetRoundState"] = ToolScope.Read,
             ["GetRoundPlayers"] = ToolScope.Read,
@@ -237,3 +240,4 @@ public sealed class ToolPermissionPolicy
         return warnings;
     }
 }
+

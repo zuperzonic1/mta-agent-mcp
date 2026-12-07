@@ -705,6 +705,249 @@ public sealed class ResourceSafetyService(
         end)({{subjectLua}})
         """;
 
+    // ----------------------------------------------------------- file inspection
+
+    private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".lua", ".xml", ".json", ".txt", ".md", ".cfg", ".ini", ".yml", ".yaml",
+        ".js", ".ts", ".html", ".css", ".cs", ".ps1", ".cmd", ".bat"
+    };
+
+    public Task<string> ListResourceFilesAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var location = LocateResource(name, out var requestedName);
+        if (!location.Available || location.ResourcePath is null)
+        {
+            return Task.FromResult(JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                reason = location.Reason,
+                resourcesRoot = location.ResourcesRoot,
+                notes = location.Notes
+            }));
+        }
+
+        try
+        {
+            var files = Directory.EnumerateFiles(location.ResourcePath, "*", SearchOption.AllDirectories)
+                .Select(path => new FileInfo(path))
+                .Where(file => file.Exists)
+                .OrderBy(file => file.FullName, StringComparer.OrdinalIgnoreCase)
+                .Take(500)
+                .Select(file => new
+                {
+                    path = Path.GetRelativePath(location.ResourcePath, file.FullName).Replace('\\', '/'),
+                    bytes = file.Length,
+                    modifiedUtc = file.LastWriteTimeUtc
+                })
+                .ToList();
+
+            return Task.FromResult(JsonToolOutput.Serialize(new
+            {
+                available = true,
+                resource = location.ResourceName,
+                root = location.ResourcePath,
+                count = files.Count,
+                truncated = files.Count >= 500,
+                files
+            }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                reason = "could not list resource files: " + ex.Message
+            }));
+        }
+    }
+
+    public async Task<string> ReadResourceFileAsync(
+        string name,
+        string path,
+        int maxChars = 20000,
+        CancellationToken cancellationToken = default)
+    {
+        var location = LocateResource(name, out var requestedName);
+        if (!location.Available || location.ResourcePath is null)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                reason = location.Reason,
+                resourcesRoot = location.ResourcesRoot,
+                notes = location.Notes
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, reason = "path is required" });
+        }
+
+        var relative = path.Trim().Replace('\\', '/');
+        if (relative.StartsWith('/') || relative.Contains("..", StringComparison.Ordinal) ||
+            relative.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, path, reason = "path must be relative and stay inside the resource" });
+        }
+
+        var fullPath = Path.GetFullPath(Path.Combine(location.ResourcePath, relative));
+        if (!IsWithinRoot(fullPath, location.ResourcePath))
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, path, reason = "path escapes the resource directory" });
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, path, reason = "file not found" });
+        }
+
+        if (!TextExtensions.Contains(Path.GetExtension(fullPath)))
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, path, reason = "file type is not a supported text file" });
+        }
+
+        var info = new FileInfo(fullPath);
+        if (info.Length > 1024 * 1024)
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, path, bytes = info.Length, reason = "file is larger than the 1 MiB read limit" });
+        }
+
+        var limit = Math.Clamp(maxChars, 1, 200_000);
+        var content = await File.ReadAllTextAsync(fullPath, cancellationToken);
+        var truncated = content.Length > limit;
+        return JsonToolOutput.Serialize(new
+        {
+            available = true,
+            resource = location.ResourceName,
+            path = relative,
+            bytes = info.Length,
+            chars = content.Length,
+            truncated,
+            content = truncated ? content[..limit] : content
+        });
+    }
+
+    public async Task<string> SearchResourceFilesAsync(
+        string name,
+        string query,
+        int maxResults = 50,
+        bool caseSensitive = false,
+        CancellationToken cancellationToken = default)
+    {
+        var location = LocateResource(name, out var requestedName);
+        if (!location.Available || location.ResourcePath is null)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                reason = location.Reason,
+                resourcesRoot = location.ResourcesRoot,
+                notes = location.Notes
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return JsonToolOutput.Serialize(new { available = false, resource = requestedName, reason = "query is required" });
+        }
+
+        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var limit = Math.Clamp(maxResults, 1, 200);
+        var results = new List<object>();
+        long totalBytes = 0;
+
+        try
+        {
+            foreach (var fullPath in Directory.EnumerateFiles(location.ResourcePath, "*", SearchOption.AllDirectories)
+                         .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TextExtensions.Contains(Path.GetExtension(fullPath)))
+                {
+                    continue;
+                }
+
+                var info = new FileInfo(fullPath);
+                if (!info.Exists || info.Length > MaxFileBytes || totalBytes + info.Length > MaxTotalBytes)
+                {
+                    continue;
+                }
+
+                totalBytes += info.Length;
+                string text;
+                try
+                {
+                    text = await File.ReadAllTextAsync(fullPath, cancellationToken);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                var lineNumber = 0;
+                foreach (var line in text.Split('\n'))
+                {
+                    lineNumber++;
+                    if (line.IndexOf(query, comparison) < 0)
+                    {
+                        continue;
+                    }
+
+                    var preview = line.Trim();
+                    if (preview.Length > 220)
+                    {
+                        preview = preview[..220] + "...";
+                    }
+
+                    results.Add(new
+                    {
+                        path = Path.GetRelativePath(location.ResourcePath, fullPath).Replace('\\', '/'),
+                        line = lineNumber,
+                        preview
+                    });
+
+                    if (results.Count >= limit)
+                    {
+                        return JsonToolOutput.Serialize(new
+                        {
+                            available = true,
+                            resource = location.ResourceName,
+                            query,
+                            count = results.Count,
+                            truncated = true,
+                            results
+                        });
+                    }
+                }
+            }
+
+            return JsonToolOutput.Serialize(new
+            {
+                available = true,
+                resource = location.ResourceName,
+                query,
+                count = results.Count,
+                truncated = false,
+                results
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                reason = "could not search resource files: " + ex.Message
+            });
+        }
+    }
+
     // ----------------------------------------------------------- discovery
 
     private ResourceLocation LocateResource(string? name, out string? requestedName)

@@ -1,0 +1,62 @@
+name: Bug report
+description: Something is broken or returns the wrong result.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, passwords, server logs with private addresses, or
+        other secrets. Use private vulnerability reporting for security issues.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      placeholder: main @ 9d761b2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Tool behavior
+        - debugCompanion resource
+        - Build / tests
+        - Documentation
+        - Client debugging
+        - Screenshot
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start MCP with ...
+        2. Call tool ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the tool name and error text. Redact keys and paths.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        MTA server version:
+        .NET version:
+        OS:
+        MCP client:

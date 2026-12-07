@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using ModelContextProtocol.Server;
 using MtaDebugCompanionMcp.Common.Configuration;
 using MtaDebugCompanionMcp.Common.Security;
@@ -39,6 +39,9 @@ public class ToolPermissionPolicyTests
     [InlineData("GetResourceErrors")]
     [InlineData("GetConnectionDiagnostics")]
     [InlineData("ValidateResource")]
+    [InlineData("ListResourceFiles")]
+    [InlineData("ReadResourceFile")]
+    [InlineData("SearchResourceFiles")]
     [InlineData("GetACLInfo")]
     [InlineData("GetRoundState")]
     [InlineData("GetRoundPlayers")]
@@ -93,3 +96,4 @@ public class ToolPermissionPolicyTests
         Assert.Equal(ToolScope.Read, policy.GetEffectiveScope("GetClientState"));
     }
 }
+

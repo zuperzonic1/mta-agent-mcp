@@ -133,6 +133,7 @@ try {
         'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
         'GetRoundState', 'GetRoundPlayers', 'GetDimensionPlayers', 'GetTrackerEventsFiltered',
         'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
+        'ListResourceFiles', 'ReadResourceFile', 'SearchResourceFiles',
         'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
         'GetElementData', 'GetRecentChat', 'GetCommandOutput',
         'GetAgentContext', 'WaitForPlayer', 'WaitForResourceState'
@@ -260,6 +261,21 @@ $checks = @(
             param($text)
             $json = $text | ConvertFrom-Json
             return ($null -ne $json.available)
+        } },
+    @{ Name = 'ListResourceFiles'; Arguments = @{ name = 'debugCompanion' }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $json.count -gt 0)
+        } },
+    @{ Name = 'ReadResourceFile'; Arguments = @{ name = 'debugCompanion'; path = 'meta.xml'; maxChars = 5000 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $json.content -match '<meta')
+        } },
+    @{ Name = 'SearchResourceFiles'; Arguments = @{ name = 'debugCompanion'; query = 'httpRun'; maxResults = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $json.count -gt 0)
         } },
     @{ Name = 'GetMcpHealth'; Arguments = @{}; Validate = {
             param($text)
@@ -392,5 +408,6 @@ Write-Host ("Result: {0} passed, {1} failed" -f $script:Passes, $script:Failures
 if ($script:Failures -gt 0) {
     exit 1
 }
+
 
 
