@@ -50,6 +50,21 @@ public class ResourceSafetyTools(ResourceSafetyService safety)
         safety.RestartResourceSafeAsync(name, rollbackOnFailure, cancellationToken);
 
     [McpServerTool(
+        Name = nameof(LintResource),
+        IconSource = MtaLogoUrl,
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true)]
+    [Description("""
+        Static-analysis pass for an MTA resource: compile checks plus meta.xml integrity and high-confidence
+        client/server API-side checks. Finds missing meta files, duplicate references, debug exports left in a
+        public build, and calls such as a client-only GUI/camera function from a server script. Returns
+        errorCount, warningCount, per-check file/line/message and valid. Read-only; no code is executed.
+        """)]
+    public Task<string> LintResource(string name, CancellationToken cancellationToken = default) =>
+        safety.LintResourceAsync(name, cancellationToken);
+
+    [McpServerTool(
         Name = nameof(ListResourceFiles),
         IconSource = MtaLogoUrl,
         ReadOnly = true,

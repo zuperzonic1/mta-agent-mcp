@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using MtaDebugCompanionMcp.Common.Configuration;
@@ -21,6 +22,80 @@ public sealed class ResourceSafetyService(
     private const long MaxFileBytes = 256 * 1024;
     private const long MaxTotalBytes = 2 * 1024 * 1024;
     private const int MaxFiles = 200;
+
+    // High-confidence MTA API side checks. This is intentionally a curated set:
+    // a lint warning must be actionable, not a guess about shared APIs.
+    private static readonly IReadOnlyDictionary<string, string> FunctionSides =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Client-only APIs.
+            ["isMouseInPosition"] = "client",
+            ["getCursorPosition"] = "client",
+            ["getPedMoveState"] = "client",
+            ["setPedControlState"] = "client",
+            ["setPedAimTarget"] = "client",
+            ["getCameraMatrix"] = "client",
+            ["isLineOfSightClear"] = "client",
+            ["getScreenFromWorldPosition"] = "client",
+            ["simulateClick"] = "client",
+            ["simulateMouseMove"] = "client",
+            ["guiCreateWindow"] = "client",
+            ["guiCreateButton"] = "client",
+            ["guiCreateLabel"] = "client",
+            ["guiCreateEdit"] = "client",
+            ["guiCreateGridList"] = "client",
+            ["guiCreateScrollPane"] = "client",
+            ["guiCreateTabPanel"] = "client",
+            ["guiCreateTab"] = "client",
+            ["guiGetText"] = "client",
+            ["guiSetText"] = "client",
+            ["guiGetPosition"] = "client",
+            ["guiGetSize"] = "client",
+            ["guiSetEnabled"] = "client",
+            ["guiGetEnabled"] = "client",
+            ["guiSetVisible"] = "client",
+            ["guiGetVisible"] = "client",
+            ["guiSetAlpha"] = "client",
+            ["guiGetAlpha"] = "client",
+            ["guiSetFont"] = "client",
+            ["guiGetFont"] = "client",
+            ["guiSetProperty"] = "client",
+            ["guiGetProperty"] = "client",
+            ["guiScrollPaneSetVerticalScrollPosition"] = "client",
+            ["guiScrollPaneGetVerticalScrollPosition"] = "client",
+            ["dxDrawText"] = "client",
+            ["dxDrawRectangle"] = "client",
+            ["dxDrawImage"] = "client",
+            ["dxDrawLine"] = "client",
+            ["dxDrawLine3D"] = "client",
+            ["dxDrawMaterialLine3D"] = "client",
+
+            // Server-only APIs.
+            ["getPlayerIP"] = "server",
+            ["addAccount"] = "server",
+            ["getAccount"] = "server",
+            ["aclCreateGroup"] = "server",
+            ["aclGroupAddObject"] = "server",
+            ["aclGroupRemoveObject"] = "server",
+            ["createPed"] = "server",
+            ["createVehicle"] = "server",
+            ["createObject"] = "server",
+            ["createBlip"] = "server",
+            ["createMarker"] = "server",
+            ["createColShape"] = "server",
+            ["createPickup"] = "server",
+            ["givePlayerMoney"] = "server",
+            ["takePlayerMoney"] = "server",
+            ["setPlayerMoney"] = "server",
+            ["setPlayerTeam"] = "server",
+            ["createTeam"] = "server",
+            ["getPlayerAccount"] = "server",
+            ["logIn"] = "server",
+            ["logOut"] = "server",
+            ["kickPlayer"] = "server",
+            ["banPlayer"] = "server",
+            ["setPlayerName"] = "server"
+        };
 
     // ----------------------------------------------------------- validation
 
@@ -203,6 +278,231 @@ public sealed class ResourceSafetyService(
             notes = location.Notes
         });
     }
+
+    public async Task<string> LintResourceAsync(string? name, CancellationToken cancellationToken = default)
+    {
+        var location = LocateResource(name, out var requestedName);
+        if (!location.Available || location.ResourcePath is null)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = requestedName,
+                valid = (bool?)null,
+                reason = location.Reason,
+                resourcesRoot = location.ResourcesRoot,
+                notes = location.Notes
+            });
+        }
+
+        var validation = await ValidateResourceAsync(location.ResourceName, cancellationToken);
+        JsonElement validationRoot;
+        try
+        {
+            using var document = JsonDocument.Parse(validation);
+            validationRoot = JsonToolOutput.Normalize(document.RootElement).Clone();
+        }
+        catch (JsonException)
+        {
+            return JsonToolOutput.Serialize(new
+            {
+                available = false,
+                resource = location.ResourceName,
+                valid = (bool?)null,
+                reason = "validation returned a non-JSON response",
+                validation
+            });
+        }
+
+        var checks = new List<object>();
+        var errors = 0;
+        var warnings = 0;
+
+        void AddCheck(string file, int? line, string rule, string severity, string message)
+        {
+            checks.Add(new { file, line, rule, severity, message });
+            if (severity == "error")
+            {
+                errors++;
+            }
+            else
+            {
+                warnings++;
+            }
+        }
+
+        // meta.xml: missing referenced files, duplicate entries, invalid script
+        // types, and debug exports that should not ship in a production build.
+        var metaPath = location.MetaPath;
+        if (metaPath is not null && File.Exists(metaPath))
+        {
+            try
+            {
+                var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+                using var reader = XmlReader.Create(metaPath, settings);
+                var document = XDocument.Load(reader, LoadOptions.SetLineInfo);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var element in document.Descendants())
+                {
+                    var tag = element.Name.LocalName;
+                    if (tag is not ("script" or "file"))
+                    {
+                        continue;
+                    }
+
+                    var source = ((string?)element.Attribute("src"))?.Trim();
+                    if (string.IsNullOrWhiteSpace(source))
+                    {
+                        AddCheck("meta.xml", LineOf(element), "meta-missing-src", "error", $"<{tag}> is missing a src attribute.");
+                        continue;
+                    }
+
+                    var normalized = source.Replace('\\', '/');
+                    if (!seen.Add(normalized))
+                    {
+                        AddCheck("meta.xml", LineOf(element), "meta-duplicate-src", "warning", $"'{source}' is referenced more than once.");
+                    }
+
+                    var fullPath = Path.GetFullPath(Path.Combine(
+                        location.ResourcePath,
+                        source.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
+                    if (!IsWithinRoot(fullPath, location.ResourcePath))
+                    {
+                        AddCheck("meta.xml", LineOf(element), "meta-path-escape", "error", $"'{source}' escapes the resource directory.");
+                    }
+                    else if (!File.Exists(fullPath))
+                    {
+                        AddCheck("meta.xml", LineOf(element), "meta-missing-file", "error", $"Referenced file '{source}' does not exist.");
+                    }
+
+                    if (tag == "script")
+                    {
+                        var type = ((string?)element.Attribute("type"))?.Trim();
+                        if (type is not null && type is not ("server" or "client" or "shared"))
+                        {
+                            AddCheck("meta.xml", LineOf(element), "meta-script-type", "error", $"Script '{source}' has unsupported type '{type}'.");
+                        }
+                    }
+                }
+
+                foreach (var export in document.Descendants().Where(e => e.Name.LocalName == "export"))
+                {
+                    var function = ((string?)export.Attribute("function"))?.Trim();
+                    if (function is not null && function.StartsWith("debug", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddCheck("meta.xml", LineOf(export), "meta-debug-export", "warning", $"Debug export '{function}' is still present; remove it from public builds.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AddCheck("meta.xml", 1, "meta-parse", "error", "meta.xml could not be parsed: " + ex.Message);
+            }
+        }
+
+        foreach (var file in location.Files.Where(f => f.Referenced && f.Type is "server" or "client"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!file.Exists || new FileInfo(file.FullPath).Length > MaxFileBytes)
+            {
+                continue;
+            }
+
+            string source;
+            try
+            {
+                source = await ReadLuaTextAsync(file.FullPath, cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AddCheck(file.RelativePath, 1, "file-read", "warning", "Could not read file: " + ex.Message);
+                continue;
+            }
+
+            var clean = StripLuaNoise(source);
+            var seenFunctions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match match in Regex.Matches(clean, @"\b([A-Za-z_][A-Za-z0-9_]*)\s*\("))
+            {
+                var function = match.Groups[1].Value;
+                if (!seenFunctions.Add(function) || !FunctionSides.TryGetValue(function, out var side))
+                {
+                    continue;
+                }
+
+                if (file.Type == "server" && side == "client")
+                {
+                    AddCheck(file.RelativePath, LineNumber(source, match.Index), "api-side", "error",
+                        $"Client-only function '{function}' is called from a server script.");
+                }
+                else if (file.Type == "client" && side == "server")
+                {
+                    AddCheck(file.RelativePath, LineNumber(source, match.Index), "api-side", "error",
+                        $"Server-only function '{function}' is called from a client script.");
+                }
+            }
+
+            if (file.Type == "server" && Regex.IsMatch(clean, @"addEventHandler\s*\(\s*[""']onClient", RegexOptions.IgnoreCase))
+            {
+                AddCheck(file.RelativePath, 1, "api-side", "error", "Server script registers an onClient event.");
+            }
+
+            if (file.Type == "client" && Regex.IsMatch(clean, @"triggerClientEvent\s*\(", RegexOptions.IgnoreCase))
+            {
+                AddCheck(file.RelativePath, 1, "api-side", "warning", "Client script calls triggerClientEvent; check that this is intentional.");
+            }
+        }
+
+        var validationValid = JsonToolOutput.GetBool(validationRoot, "valid") == true;
+        var validationAvailable = JsonToolOutput.GetBool(validationRoot, "parserAvailable") == true;
+        var valid = errors == 0 && (!validationAvailable || validationValid);
+        return JsonToolOutput.Serialize(new
+        {
+            available = true,
+            resource = location.ResourceName,
+            path = location.ResourcePath,
+            valid,
+            errorCount = errors,
+            warningCount = warnings,
+            summary = $"{errors} error(s), {warnings} warning(s)",
+            validation = new
+            {
+                available = validationAvailable,
+                valid = validationValid,
+                checkedCount = JsonToolOutput.GetInt(validationRoot, "checkedCount"),
+                failedCount = JsonToolOutput.GetInt(validationRoot, "failedCount"),
+                skippedCount = JsonToolOutput.GetInt(validationRoot, "skippedCount")
+            },
+            checks,
+            notes = new[]
+            {
+                "Static checks are conservative. They do not replace runtime testing.",
+                "Validation compiles Lua on the MTA server; lint adds meta and API-side checks."
+            }
+        });
+    }
+
+    private static int LineOf(XElement element) =>
+        element is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber : 1;
+
+    private static int LineNumber(string text, int index)
+    {
+        var line = 1;
+        for (var i = 0; i < index && i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                line++;
+            }
+        }
+
+        return line;
+    }
+
+    private static string StripLuaNoise(string source) =>
+        Regex.Replace(
+            source,
+            @"(?s)--\[\[.*?\]\]|--[^\r\n]*|""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'",
+            " ");
 
     private async Task<CompileResult?> CompileAsync(string source, string chunkName, CancellationToken cancellationToken)
     {

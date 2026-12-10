@@ -44,6 +44,33 @@ public class MtaClientDebugTools(MtaClientDebugService clientDebug)
     public Task<string> GetGuiTree(string? player = null, bool includeHidden = false) =>
         clientDebug.GetGuiTree(player, includeHidden);
 
+    [McpServerTool(Name = nameof(ClickGuiElement), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
+    [Description("""
+        Click a visible, enabled MTA GUI element on a player's client. Select it by element ID from GetGuiTree,
+        or by its exact label text. Uses MTA's simulated mouse click when available and falls back to the normal
+        onClientGUIClick event. Returns the resolved element, screen rectangle, cursor position and click method.
+        This is a UI test helper; it can trigger the same action as a real click.
+        """)]
+    public Task<string> ClickGuiElement(string? player = null, string? element = null, string? button = "left") =>
+        clientDebug.ClickGuiElement(player, element, button ?? "left");
+
+    [McpServerTool(Name = nameof(SetGuiText), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("""
+        Set the text of one MTA GUI element on a player's client, selected by element ID or exact current label.
+        Useful for filling gui-edit controls and testing validation. Returns the old and new text, element ID and type.
+        """)]
+    public Task<string> SetGuiText(string? player = null, string? element = null, string? text = "") =>
+        clientDebug.SetGuiText(player, element, text);
+
+    [McpServerTool(Name = nameof(ScrollGuiElement), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
+    [Description("""
+        Scroll an MTA gui-scrollpane by a percentage delta (negative up, positive down). Select it by element ID
+        from GetGuiTree. Returns the before/after vertical scroll position. Fails clearly if the element is not
+        a scroll pane. This is the deterministic alternative to raw mouse-wheel events.
+        """)]
+    public Task<string> ScrollGuiElement(string? player = null, string? element = null, int amount = 10) =>
+        clientDebug.ScrollGuiElement(player, element, amount);
+
     [McpServerTool(Name = nameof(SendKey), IconSource = MtaLogoUrl, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("""
         Press and release one MTA ped control on a player's client as a guarded test helper. downMs defaults to 120 and

@@ -42,6 +42,18 @@ resource, not a specific game mode.
 **Inspect a GUI**
 `GetGuiTree` returns windows, buttons, labels, grids, positions, visibility and
 clipping for the connected player. Use it instead of guessing screen coordinates.
+Then use `ClickGuiElement`, `SetGuiText`, or `ScrollGuiElement` with the element
+ID or exact label. These are deterministic UI-test helpers, not raw mouse input.
+
+**Lint before restart**
+`LintResource` checks `meta.xml` references, duplicate/unsafe entries, script-side
+API misuse, and leftover debug exports. It is read-only and complements
+`ValidateResource`.
+
+**Prove a change**
+`CaptureState` -> perform the test action -> `DiffState` shows added/removed
+players/resources and changed fields. For ordering bugs, `StartEventTrace`,
+`GetEventTrace`, then `StopEventTrace` records a bounded server event timeline.
 
 **Visual check**
 `Screenshot` returns an image content block. The MTA window must exist and be
@@ -52,13 +64,15 @@ available in the same desktop session.
 | Need | Tools |
 | --- | --- |
 | Server health | `GetServerStatus`, `GetServerMetrics`, `GetMcpHealth` |
-| Resources | `ListResources`, `GetResourceInfo`, `GetResourceErrors`, `ValidateResource` |
+| Resources | `ListResources`, `GetResourceInfo`, `GetResourceErrors`, `ValidateResource`, `LintResource` |
 | Resource source | `ListResourceFiles`, `ReadResourceFile`, `SearchResourceFiles` |
 | Players | `ListPlayers`, `GetPlayerInfo` (pass `dimension` to `ListPlayers` for a dimension filter) |
-| Logs | `GetLogs`, `GetServerLog`, `GetResourceErrors`, `WaitForLog` |
+| Logs | `GetLogs`, `GetServerLog`, `GetResourceErrors`, `GetCrashReport`, `WaitForLog` |
 | Lua | `RunCode`, `RunClientCode` |
-| Client | `GetClientState`, `SendKey`, `GetGuiTree` |
-| World | `GetElementTree`, `GetNearbyElements`, `GetElementData` |
+| Client | `GetClientState`, `SendKey`, `GetGuiTree`, `ClickGuiElement`, `SetGuiText`, `ScrollGuiElement` |
+| World | `GetElementTree`, `GetNearbyElements`, `GetElementData`, `CaptureState`, `DiffState` |
+| Events | `StartEventTrace`, `GetEventTrace`, `StopEventTrace` |
+| Performance | `GetServerMetrics`, `GetPerformanceStats` |
 | ACL | `GetACLInfo` |
 | Safety | `RestartResourceSafe`, `WaitForResourceState` |
 

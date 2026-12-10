@@ -35,6 +35,9 @@ public static class MtaDebugCompanionMcpServiceCollectionExtensions
         services.AddTransient<DiagnosticsService>();
         services.AddTransient<ResourceSafetyService>();
         services.AddTransient<AgentWorkflowService>();
+        services.AddTransient<EventTraceService>();
+        services.AddTransient<PerformanceStatsService>();
+        services.AddTransient<StateSnapshotService>();
 
         services.AddSingleton<SecretRedactor>();
         services.AddSingleton<ToolPermissionPolicy>();

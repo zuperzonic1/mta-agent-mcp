@@ -195,6 +195,8 @@ required.
 | `WaitForLog` | Wait for a log pattern with a clean timeout result. |
 | `GetResourceErrors` | Errors and warnings for one resource. |
 | `GetServerMetrics` | Lightweight runtime metrics. |
+| `GetPerformanceStats` | MTA's built-in server performance table. |
+| `GetCrashReport` | Scan the server log for crash/error signatures and recent matches. |
 | `Screenshot` | Capture the MTA window as an image content block. |
 
 ### Resources
@@ -206,6 +208,7 @@ required.
 | `StartResource` / `StopResource` | Resource control. |
 | `RestartResourceSafe` | Validate, restart, report load errors, optional state rollback. |
 | `ValidateResource` | Compile-check every Lua script without executing it. |
+| `LintResource` | MTA-aware lint: meta references, duplicate/unsafe entries, script sides, debug exports. |
 | `ListResourceFiles` | List files inside a deployed resource. |
 | `ReadResourceFile` | Read a UTF-8 text file with traversal protection. |
 | `SearchResourceFiles` | Search resource text with line previews. |
@@ -228,6 +231,9 @@ required.
 | `RunClientCode` | Run Lua in one player's client. |
 | `GetClientState` | Read client state and bridge status. |
 | `GetGuiTree` | Inspect visible GUI elements, positions and clipping. |
+| `ClickGuiElement` | Click a GUI element by ID or exact label. |
+| `SetGuiText` | Set the text of a GUI edit/label/button. |
+| `ScrollGuiElement` | Scroll a gui-scrollpane by a percentage delta. |
 | `SendKey` | Send a control action to a client. |
 
 ### Agent workflow
@@ -236,6 +242,8 @@ required.
 | --- | --- |
 | `WaitForPlayer` | Wait for a player to come online/offline. |
 | `WaitForResourceState` | Wait for `running`, `loaded`, `stopped`, or `failed`. |
+| `CaptureState` / `DiffState` | Snapshot players/resources/counts, then report what changed after a test step. |
+| `StartEventTrace` / `GetEventTrace` / `StopEventTrace` | Record and inspect a bounded MTA server event timeline. |
 
 ### Operations and security
 

@@ -104,6 +104,58 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
         return await ExecuteAsync(player.Trim(), GuiTreeLua(includeHidden), DefaultTimeoutMs);
     }
 
+    public async Task<string> ClickGuiElement(string? player, string? element, string button = "left")
+    {
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return "Error: player is required (online player name, account name, or unique name fragment).";
+        }
+
+        if (string.IsNullOrWhiteSpace(element))
+        {
+            return "Error: element is required (GUI element ID from GetGuiTree, or exact label text).";
+        }
+
+        var normalizedButton = button?.Trim().ToLowerInvariant() switch
+        {
+            "right" => "right",
+            "middle" => "middle",
+            _ => "left"
+        };
+
+        return await ExecuteAsync(player.Trim(), ClickGuiLua(element.Trim(), normalizedButton), DefaultTimeoutMs);
+    }
+
+    public async Task<string> SetGuiText(string? player, string? element, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return "Error: player is required (online player name, account name, or unique name fragment).";
+        }
+
+        if (string.IsNullOrWhiteSpace(element))
+        {
+            return "Error: element is required (GUI element ID from GetGuiTree, or exact label text).";
+        }
+
+        return await ExecuteAsync(player.Trim(), SetGuiTextLua(element.Trim(), text ?? string.Empty), DefaultTimeoutMs);
+    }
+
+    public async Task<string> ScrollGuiElement(string? player, string? element, int amount = 10)
+    {
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return "Error: player is required (online player name, account name, or unique name fragment).";
+        }
+
+        if (string.IsNullOrWhiteSpace(element))
+        {
+            return "Error: element is required (GUI scroll-pane element ID from GetGuiTree).";
+        }
+
+        return await ExecuteAsync(player.Trim(), ScrollGuiLua(element.Trim(), Math.Clamp(amount, -100, 100)), DefaultTimeoutMs);
+    }
+
     public async Task<string> SendKey(string? player, string? key, int downMs = 120)
     {
         if (string.IsNullOrWhiteSpace(player))
@@ -667,6 +719,139 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
                 hud = hud,
                 cursor = cursor,
                 controls = controls
+            })
+        end)()
+        """;
+
+    private static string ClickGuiLua(string selector, string button) => $$"""
+        (function()
+            local selector = {{MtaDebugService.LuaQuote(selector)}}
+            local button = {{MtaDebugService.LuaQuote(button)}}
+            local function resolve()
+                if type(getElementByID) == "function" then
+                    local byId = getElementByID(selector)
+                    if isElement(byId) then return byId end
+                end
+                local types = {
+                    "gui-window", "gui-button", "gui-label", "gui-edit", "gui-gridlist",
+                    "gui-checkbox", "gui-combobox", "gui-tabpanel", "gui-tab", "gui-staticimage",
+                    "gui-memo", "gui-progressbar", "gui-radiobutton", "gui-scrollbar",
+                    "gui-scrollpane", "gui-texture"
+                }
+                for _, elementType in ipairs(types) do
+                    for _, element in ipairs(getElementsByType(elementType)) do
+                        local ok, text = pcall(guiGetText, element)
+                        if ok and tostring(text or "") == selector then
+                            return element
+                        end
+                    end
+                end
+                return nil
+            end
+
+            local target = resolve()
+            if not isElement(target) then
+                return toJSON({ ok = false, error = "GUI element not found" })
+            end
+            if not guiGetVisible(target) then
+                return toJSON({ ok = false, error = "GUI element is hidden", id = getElementID(target) })
+            end
+            if not guiGetEnabled(target) then
+                return toJSON({ ok = false, error = "GUI element is disabled", id = getElementID(target) })
+            end
+
+            local x, y = guiGetPosition(target, false)
+            local width, height = guiGetSize(target, false)
+            local screenWidth, screenHeight = guiGetScreenSize()
+            local cx, cy = x + width / 2, y + height / 2
+            if cx < 0 or cy < 0 or cx > screenWidth or cy > screenHeight then
+                return toJSON({ ok = false, error = "GUI element is outside the screen", id = getElementID(target), x = x, y = y, width = width, height = height })
+            end
+
+            local moved = false
+            if type(simulateMouseMove) == "function" then
+                local ok = pcall(simulateMouseMove, cx, cy)
+                moved = ok
+            end
+
+            local simulated = false
+            if type(simulateClick) == "function" then
+                local ok, result = pcall(simulateClick, button, "up")
+                simulated = ok and result ~= false
+            end
+            local method = simulated and "simulateClick" or "onClientGUIClick"
+            if not simulated then
+                triggerEvent("onClientGUIClick", target, button, "up", cx, cy)
+            end
+
+            local okText, text = pcall(guiGetText, target)
+            return toJSON({
+                ok = true,
+                id = getElementID(target) or tostring(target),
+                type = getElementType(target),
+                text = okText and tostring(text or "") or "",
+                x = x, y = y, width = width, height = height,
+                cursorX = cx, cursorY = cy,
+                moved = moved,
+                simulated = simulated,
+                method = method
+            })
+        end)()
+        """;
+
+    private static string SetGuiTextLua(string selector, string text) => $$"""
+        (function()
+            local selector = {{MtaDebugService.LuaQuote(selector)}}
+            local newText = {{MtaDebugService.LuaQuote(text)}}
+            local target = type(getElementByID) == "function" and getElementByID(selector) or nil
+            if not isElement(target) then
+                local types = { "gui-label", "gui-button", "gui-edit", "gui-memo", "gui-window", "gui-tab" }
+                for _, elementType in ipairs(types) do
+                    for _, element in ipairs(getElementsByType(elementType)) do
+                        local ok, value = pcall(guiGetText, element)
+                        if ok and tostring(value or "") == selector then target = element break end
+                    end
+                    if isElement(target) then break end
+                end
+            end
+            if not isElement(target) then
+                return toJSON({ ok = false, error = "GUI element not found" })
+            end
+            local ok, oldText = pcall(guiGetText, target)
+            local changed, errorMessage = pcall(guiSetText, target, newText)
+            if not changed then
+                return toJSON({ ok = false, error = tostring(errorMessage) })
+            end
+            return toJSON({
+                ok = true,
+                id = getElementID(target) or tostring(target),
+                type = getElementType(target),
+                oldText = ok and tostring(oldText or "") or "",
+                newText = newText
+            })
+        end)()
+        """;
+
+    private static string ScrollGuiLua(string selector, int amount) => $$"""
+        (function()
+            local selector = {{MtaDebugService.LuaQuote(selector)}}
+            local amount = {{amount}}
+            local target = type(getElementByID) == "function" and getElementByID(selector) or nil
+            if not isElement(target) then
+                return toJSON({ ok = false, error = "GUI element not found" })
+            end
+            if getElementType(target) ~= "gui-scrollpane" then
+                return toJSON({ ok = false, error = "GUI element is not a scroll pane", type = getElementType(target) })
+            end
+            local before = guiScrollPaneGetVerticalScrollPosition(target)
+            local after = math.max(0, math.min(100, before + amount))
+            guiScrollPaneSetVerticalScrollPosition(target, after)
+            return toJSON({
+                ok = true,
+                id = getElementID(target) or tostring(target),
+                before = before,
+                after = after,
+                amount = amount
             })
         end)()
         """;

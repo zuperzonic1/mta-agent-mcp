@@ -135,6 +135,9 @@ try {
         'ListResourceFiles', 'ReadResourceFile', 'SearchResourceFiles',
         'GetMcpHealth', 'GetServerMetrics', 'GetAuditLog', 'GetElementTree', 'GetNearbyElements',
         'GetElementData',
+        'LintResource', 'ClickGuiElement', 'SetGuiText', 'ScrollGuiElement',
+        'StartEventTrace', 'GetEventTrace', 'StopEventTrace',
+        'CaptureState', 'DiffState', 'GetCrashReport', 'GetPerformanceStats',
         'GetAgentContext', 'WaitForPlayer', 'WaitForResourceState'
     )
 
@@ -277,6 +280,46 @@ $checks = @(
             param($text)
             $json = $text | ConvertFrom-Json
             return ($json.found -eq $true -and $null -ne $json.elements)
+        } },
+    @{ Name = 'LintResource'; Arguments = @{ name = 'debugCompanion' }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $null -ne $json.checks)
+        } },
+    @{ Name = 'GetCrashReport'; Arguments = @{ lines = 50 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($null -ne $json.scannedLines -and $null -ne $json.matched)
+        } },
+    @{ Name = 'GetPerformanceStats'; Arguments = @{ limit = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $null -ne $json.columns)
+        } },
+    @{ Name = 'CaptureState'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.ok -eq $true -and $null -ne $json.counts)
+        } },
+    @{ Name = 'DiffState'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $null -ne $json.hasChanges)
+        } },
+    @{ Name = 'StartEventTrace'; Arguments = @{ maxEvents = 50 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.ok -eq $true -and $json.active -eq $true)
+        } },
+    @{ Name = 'GetEventTrace'; Arguments = @{ count = 5 }; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.available -eq $true -and $null -ne $json.events)
+        } },
+    @{ Name = 'StopEventTrace'; Arguments = @{}; Validate = {
+            param($text)
+            $json = $text | ConvertFrom-Json
+            return ($json.ok -eq $true -and $json.active -eq $false)
         } },
     @{ Name = 'RunCode'; Arguments = @{ code = '(function() return getServerName() end)()'; confirm = $true }; Validate = {
             param($text)

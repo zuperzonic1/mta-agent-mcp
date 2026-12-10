@@ -45,6 +45,11 @@ public class ToolPermissionPolicyTests
     [InlineData("GetACLInfo")]
     [InlineData("GetClientState")]
     [InlineData("GetGuiTree")]
+    [InlineData("LintResource")]
+    [InlineData("GetEventTrace")]
+    [InlineData("GetCrashReport")]
+    [InlineData("GetPerformanceStats")]
+    [InlineData("DiffState")]
     public void Read_only_tools_remain_available_in_read_only_mode(string tool)
     {
         var policy = new ToolPermissionPolicy(new MtaDebugCompanionOptions { ReadOnly = true });
@@ -58,6 +63,12 @@ public class ToolPermissionPolicyTests
     [InlineData("RunClientCode")]
     [InlineData("SendKey")]
     [InlineData("RunCode")]
+    [InlineData("ClickGuiElement")]
+    [InlineData("SetGuiText")]
+    [InlineData("ScrollGuiElement")]
+    [InlineData("StartEventTrace")]
+    [InlineData("StopEventTrace")]
+    [InlineData("CaptureState")]
     public void Mutating_tools_are_hidden_in_read_only_mode(string tool)
     {
         var policy = new ToolPermissionPolicy(new MtaDebugCompanionOptions { ReadOnly = true });

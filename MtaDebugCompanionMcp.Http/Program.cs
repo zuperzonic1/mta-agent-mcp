@@ -66,8 +66,9 @@ builder.Services
             Workflow:
             - Start with GetMcpHealth, GetServerStatus and GetServerMetrics.
             - Use purpose-built tools before RunCode. Use ListResources/GetResourceInfo and ListPlayers/GetPlayerInfo.
-            - GetLogs/GetServerLog/GetResourceErrors show recent errors and log lines.
+            - GetLogs/GetServerLog/GetResourceErrors/GetCrashReport show recent errors and crash signatures.
             - Element inspection is paginated; respect limit/offset and use nextOffset to continue.
+            - LintResource before restarting; CaptureState/DiffState around test steps; StartEventTrace/GetEventTrace for event ordering.
             - After a resource or code change, check GetLogs for errors and confirm the resulting state.
             """;
         mcp.Capabilities = new ServerCapabilities
