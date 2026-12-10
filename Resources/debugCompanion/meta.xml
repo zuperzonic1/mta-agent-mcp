@@ -17,6 +17,7 @@
 	<export function="httpGetClientResponse" http="true" type="server" />
 
     <script src="client/main.lua" type="client" />
+    <script src="client/console.lua" type="client" />
 
     <settings>
         <setting name="@apiKey" value="default"/>

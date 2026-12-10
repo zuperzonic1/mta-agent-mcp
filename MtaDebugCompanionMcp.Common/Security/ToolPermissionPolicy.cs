@@ -52,6 +52,7 @@ public sealed class ToolPermissionPolicy
             ["WaitForPlayer"] = ToolScope.Read,
             ["WaitForResourceState"] = ToolScope.Read,
             ["GetClientState"] = ToolScope.Read,
+            ["GetClientConsole"] = ToolScope.Read,
             ["GetGuiTree"] = ToolScope.Read,
             ["LintResource"] = ToolScope.Read,
             ["GetEventTrace"] = ToolScope.Read,
@@ -71,6 +72,7 @@ public sealed class ToolPermissionPolicy
             ["StopResource"] = ToolScope.Admin,
             ["RestartResourceSafe"] = ToolScope.Admin,
             ["RunClientCode"] = ToolScope.Admin,
+            ["RunScenario"] = ToolScope.Admin,
             ["SendKey"] = ToolScope.Admin,
 
             // Sensitive operational data.
@@ -84,6 +86,7 @@ public sealed class ToolPermissionPolicy
             "StopResource",
             "RestartResourceSafe",
             "RunClientCode",
+            "RunScenario",
             "SendKey",
         };
 

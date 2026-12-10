@@ -8,6 +8,8 @@ All notable changes to this project are documented here.
 
 - `LintResource` for MTA-aware meta, script-side, and debug-export linting.
 - `ClickGuiElement`, `SetGuiText`, and `ScrollGuiElement` for deterministic client UI testing.
+- `GetClientConsole` for reading the client debug console ring buffer.
+- `RunScenario` for ordered, timed server/client Lua scenarios.
 - `StartEventTrace`, `GetEventTrace`, and `StopEventTrace` for bounded server event timelines.
 - `CaptureState` and `DiffState` for before/after world-state comparison.
 - `GetCrashReport` and `GetPerformanceStats` for crash triage and server performance.
@@ -26,7 +28,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
-- README rewritten for public use and the full 44-tool general catalog.
+- README rewritten for public use and the full 46-tool general catalog.
 - Removed game-mode-specific round/tracker/chat tools so the server is generic.
 - `ClickUI` removed; use `GetGuiTree` plus `SendKey` for client UI automation.
 - API keys shorter than 16 characters or equal to `default` are rejected.

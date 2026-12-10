@@ -44,6 +44,7 @@ public class ToolPermissionPolicyTests
     [InlineData("SearchResourceFiles")]
     [InlineData("GetACLInfo")]
     [InlineData("GetClientState")]
+    [InlineData("GetClientConsole")]
     [InlineData("GetGuiTree")]
     [InlineData("LintResource")]
     [InlineData("GetEventTrace")]
@@ -69,6 +70,7 @@ public class ToolPermissionPolicyTests
     [InlineData("StartEventTrace")]
     [InlineData("StopEventTrace")]
     [InlineData("CaptureState")]
+    [InlineData("RunScenario")]
     public void Mutating_tools_are_hidden_in_read_only_mode(string tool)
     {
         var policy = new ToolPermissionPolicy(new MtaDebugCompanionOptions { ReadOnly = true });

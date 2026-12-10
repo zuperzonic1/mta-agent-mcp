@@ -230,6 +230,7 @@ required.
 | --- | --- |
 | `RunClientCode` | Run Lua in one player's client. |
 | `GetClientState` | Read client state and bridge status. |
+| `GetClientConsole` | Read the client-side debug console ring buffer. |
 | `GetGuiTree` | Inspect visible GUI elements, positions and clipping. |
 | `ClickGuiElement` | Click a GUI element by ID or exact label. |
 | `SetGuiText` | Set the text of a GUI edit/label/button. |
@@ -242,6 +243,7 @@ required.
 | --- | --- |
 | `WaitForPlayer` | Wait for a player to come online/offline. |
 | `WaitForResourceState` | Wait for `running`, `loaded`, `stopped`, or `failed`. |
+| `RunScenario` | Run an ordered server/client Lua scenario with per-step timings and outputs. |
 | `CaptureState` / `DiffState` | Snapshot players/resources/counts, then report what changed after a test step. |
 | `StartEventTrace` / `GetEventTrace` / `StopEventTrace` | Record and inspect a bounded MTA server event timeline. |
 

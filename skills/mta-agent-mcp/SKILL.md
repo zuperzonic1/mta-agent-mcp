@@ -44,6 +44,8 @@ resource, not a specific game mode.
 clipping for the connected player. Use it instead of guessing screen coordinates.
 Then use `ClickGuiElement`, `SetGuiText`, or `ScrollGuiElement` with the element
 ID or exact label. These are deterministic UI-test helpers, not raw mouse input.
+`GetClientConsole` reads the client debug ring buffer. `RunScenario` runs an
+ordered server/client Lua scenario and returns per-step timings and outputs.
 
 **Lint before restart**
 `LintResource` checks `meta.xml` references, duplicate/unsafe entries, script-side
@@ -69,7 +71,7 @@ available in the same desktop session.
 | Players | `ListPlayers`, `GetPlayerInfo` (pass `dimension` to `ListPlayers` for a dimension filter) |
 | Logs | `GetLogs`, `GetServerLog`, `GetResourceErrors`, `GetCrashReport`, `WaitForLog` |
 | Lua | `RunCode`, `RunClientCode` |
-| Client | `GetClientState`, `SendKey`, `GetGuiTree`, `ClickGuiElement`, `SetGuiText`, `ScrollGuiElement` |
+| Client | `GetClientState`, `GetClientConsole`, `SendKey`, `GetGuiTree`, `ClickGuiElement`, `SetGuiText`, `ScrollGuiElement`, `RunScenario` |
 | World | `GetElementTree`, `GetNearbyElements`, `GetElementData`, `CaptureState`, `DiffState` |
 | Events | `StartEventTrace`, `GetEventTrace`, `StopEventTrace` |
 | Performance | `GetServerMetrics`, `GetPerformanceStats` |

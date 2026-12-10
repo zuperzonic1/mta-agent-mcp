@@ -94,6 +94,20 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
         return await ExecuteAsync(player.Trim(), ClientStateLua, DefaultTimeoutMs);
     }
 
+    public async Task<string> GetClientConsole(string? player, int lines = 50)
+    {
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return "Error: player is required (online player name, account name, or unique name fragment).";
+        }
+
+        var limit = Math.Clamp(lines, 1, 200);
+        return await ExecuteAsync(
+            player.Trim(),
+            $"toJSON({{ lines = getClientConsole({limit}) }})",
+            DefaultTimeoutMs);
+    }
+
     public async Task<string> GetGuiTree(string? player, bool includeHidden = false)
     {
         if (string.IsNullOrWhiteSpace(player))
@@ -740,6 +754,9 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
                 }
                 for _, elementType in ipairs(types) do
                     for _, element in ipairs(getElementsByType(elementType)) do
+                        if tostring(element) == selector then
+                            return element
+                        end
                         local ok, text = pcall(guiGetText, element)
                         if ok and tostring(text or "") == selector then
                             return element
@@ -808,6 +825,7 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
                 local types = { "gui-label", "gui-button", "gui-edit", "gui-memo", "gui-window", "gui-tab" }
                 for _, elementType in ipairs(types) do
                     for _, element in ipairs(getElementsByType(elementType)) do
+                        if tostring(element) == selector then target = element break end
                         local ok, value = pcall(guiGetText, element)
                         if ok and tostring(value or "") == selector then target = element break end
                     end
@@ -837,6 +855,20 @@ public sealed partial class MtaClientDebugService(MtaServerDebugClient client)
             local selector = {{MtaDebugService.LuaQuote(selector)}}
             local amount = {{amount}}
             local target = type(getElementByID) == "function" and getElementByID(selector) or nil
+            if not isElement(target) then
+                local types = {
+                    "gui-scrollpane", "gui-gridlist", "gui-memo", "gui-tabpanel",
+                    "gui-window", "gui-button", "gui-label", "gui-edit",
+                    "gui-checkbox", "gui-combobox", "gui-tab", "gui-staticimage",
+                    "gui-progressbar", "gui-radiobutton", "gui-scrollbar", "gui-texture"
+                }
+                for _, elementType in ipairs(types) do
+                    for _, element in ipairs(getElementsByType(elementType)) do
+                        if tostring(element) == selector then target = element break end
+                    end
+                    if isElement(target) then break end
+                end
+            end
             if not isElement(target) then
                 return toJSON({ ok = false, error = "GUI element not found" })
             end

@@ -129,7 +129,7 @@ try {
         'StartResource', 'StopResource',
         'GetServerStatus', 'GetServerLog', 'ListResources', 'GetResourceInfo',
         'ListPlayers', 'GetPlayerInfo',
-        'RunClientCode', 'GetClientState', 'GetGuiTree', 'SendKey',
+        'RunClientCode', 'GetClientState', 'GetClientConsole', 'GetGuiTree', 'SendKey', 'RunScenario',
         'WaitForLog', 'GetResourceErrors', 'GetConnectionDiagnostics',
         'ValidateResource', 'RestartResourceSafe', 'GetACLInfo',
         'ListResourceFiles', 'ReadResourceFile', 'SearchResourceFiles',
