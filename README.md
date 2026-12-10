@@ -8,6 +8,11 @@
 A local **Model Context Protocol (MCP)** server for AI-assisted development on a
 running **Multi Theft Auto: San Andreas** server.
 
+> **Upstream:** this project is based on
+> [multitheftauto/mta-mcp-server](https://github.com/multitheftauto/mta-mcp-server).
+> It is an independent derivative; the upstream project and its maintainers are
+> not responsible for the changes in this repository. See [NOTICE](NOTICE).
+
 It exposes server status, resources, players, log watching, syntax validation,
 safe resource restarts, ACL diagnostics, screenshots, server-side Lua,
 client-side debugging, GUI-tree inspection, resource file inspection, and
@@ -38,6 +43,28 @@ HTTP interface. No database, game plugin, or second game client is required.
   annotations for read-only/destructive/idempotent behavior.
 - **Security controls.** Read-only mode, per-tool scopes, destructive-call
   confirmation, secret redaction, and a JSONL audit log.
+
+### What this fork adds
+
+This fork keeps the upstream MCP foundation and extends it with general-purpose
+MTA development tools:
+
+- **GUI testing:** inspect the full MTA GUI tree, click elements by ID/label,
+  change text, and scroll panes deterministically.
+- **Client console:** read the client debug ring buffer instead of guessing from
+  screenshots.
+- **Scenario runner:** execute ordered server/client Lua steps with timings in one
+  MCP call.
+- **Visual regression:** pixel-diff two PNG screenshots without native imaging
+  dependencies.
+- **MTA-aware linting:** validate `meta.xml`, script sides, references, and debug
+  exports.
+- **Agent diagnostics:** event tracing, state snapshots/diffs, crash-log scanning,
+  and server performance tables.
+- **Hardened tool surface:** read/write/admin scopes, required confirmations,
+  audit logging, path-safety checks, and a curated 47-tool catalog.
+
+See [CHANGELOG.md](CHANGELOG.md) for the detailed list.
 
 ## Architecture
 

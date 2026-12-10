@@ -18,6 +18,9 @@ All notable changes to this project are documented here.
   resource source inspection.
 - Public release documentation, CI, security policy, contribution guide, and
   MIT license.
+- `NOTICE` and README attribution documenting the upstream
+  [multitheftauto/mta-mcp-server](https://github.com/multitheftauto/mta-mcp-server)
+  foundation and this fork's extensions.
 - `GetAgentContext`, `WaitForPlayer`, and `WaitForResourceState`.
 - General `GetGuiTree` tool and dimension filtering on `ListPlayers`.
 - Security scopes, read-only mode, destructive confirmation, audit logging, and

@@ -1,0 +1,18 @@
+MTA Agent MCP
+=============
+
+This project is based on the upstream MTA MCP server:
+
+    https://github.com/multitheftauto/mta-mcp-server
+
+The upstream project provides the original MCP/debug-companion foundation. This
+repository is an independent derivative maintained by the MTA Agent MCP
+contributors and contains substantial changes, including the general-purpose
+tool catalog, GUI and client-console tooling, scenario execution, visual
+regression checks, MTA-aware linting, diagnostics, and security hardening.
+
+The upstream project and its maintainers do not endorse and are not responsible
+for this fork or its changes.
+
+Upstream licensing/redistribution terms should be confirmed before publishing
+this derivative outside a private development environment.
