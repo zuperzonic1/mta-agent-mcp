@@ -71,7 +71,7 @@ available in the same desktop session.
 | Players | `ListPlayers`, `GetPlayerInfo` (pass `dimension` to `ListPlayers` for a dimension filter) |
 | Logs | `GetLogs`, `GetServerLog`, `GetResourceErrors`, `GetCrashReport`, `WaitForLog` |
 | Lua | `RunCode`, `RunClientCode` |
-| Client | `GetClientState`, `GetClientConsole`, `SendKey`, `GetGuiTree`, `ClickGuiElement`, `SetGuiText`, `ScrollGuiElement`, `RunScenario` |
+| Client | `GetClientState`, `GetClientConsole`, `SendKey`, `GetGuiTree`, `ClickGuiElement`, `SetGuiText`, `ScrollGuiElement`, `CompareScreenshots`, `RunScenario` |
 | World | `GetElementTree`, `GetNearbyElements`, `GetElementData`, `CaptureState`, `DiffState` |
 | Events | `StartEventTrace`, `GetEventTrace`, `StopEventTrace` |
 | Performance | `GetServerMetrics`, `GetPerformanceStats` |

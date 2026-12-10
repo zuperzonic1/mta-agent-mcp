@@ -45,6 +45,7 @@ public class ToolPermissionPolicyTests
     [InlineData("GetACLInfo")]
     [InlineData("GetClientState")]
     [InlineData("GetClientConsole")]
+    [InlineData("CompareScreenshots")]
     [InlineData("GetGuiTree")]
     [InlineData("LintResource")]
     [InlineData("GetEventTrace")]

@@ -53,6 +53,7 @@ public sealed class ToolPermissionPolicy
             ["WaitForResourceState"] = ToolScope.Read,
             ["GetClientState"] = ToolScope.Read,
             ["GetClientConsole"] = ToolScope.Read,
+            ["CompareScreenshots"] = ToolScope.Read,
             ["GetGuiTree"] = ToolScope.Read,
             ["LintResource"] = ToolScope.Read,
             ["GetEventTrace"] = ToolScope.Read,

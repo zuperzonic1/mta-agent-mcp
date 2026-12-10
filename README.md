@@ -198,6 +198,7 @@ required.
 | `GetPerformanceStats` | MTA's built-in server performance table. |
 | `GetCrashReport` | Scan the server log for crash/error signatures and recent matches. |
 | `Screenshot` | Capture the MTA window as an image content block. |
+| `CompareScreenshots` | Pixel-diff two PNG captures and report changed pixels and bounds. |
 
 ### Resources
 
